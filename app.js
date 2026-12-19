@@ -48,7 +48,7 @@ const RANDOM = {
   on: [2, 7],                            // koliko krogcev ostane prižganih, da vrstica ne utihne in ne igra vseh 8
 };
 
-// Šest osnovnih zvokov v oknu (vrstni red kot v Figmi). Datoteko zamenjaš v mapi samples/.
+// Šest osnovnih in pet smešnih zvokov v oknu (vrstni red kot v Figmi). Datoteko zamenjaš v mapi samples/.
 // drum: pri spremembi višine se spremeni tudi dolžina (udarec ostane oster).
 // notes: vsak od osmih korakov ima svoj ton (poltoni od osnovnega).
 const SAMPLES = {
@@ -58,6 +58,12 @@ const SAMPLES = {
   bass:   { url: "samples/bass.wav" },
   synth:  { url: "samples/synth.wav" },
   melody: { url: "samples/melody.wav", notes: [0, 7, 4, 9, 7, 2, 4, 0] },
+  // smešni zvoki (Figma "Quirky samples")
+  horn:    { url: "samples/horn.wav" },
+  rain:    { url: "samples/rain.wav" },
+  laugh:   { url: "samples/laugh.wav" },
+  fart:    { url: "samples/fart.wav" },
+  thunder: { url: "samples/thunder.wav" },
 };
 // Lastne datoteke (lupe): najdaljši uporabljeni del in največja velikost datoteke.
 const MAX_FILE_SEC = 30;

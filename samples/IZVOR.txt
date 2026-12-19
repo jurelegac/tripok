@@ -3,3 +3,11 @@ kick.wav, snare.wav, hihat.wav
   Izvorne datoteke: kick.wav, snare-m.wav, hihat-closed.wav.
 bass.wav (C2), synth.wav (C4), melody.wav (C5)
   Ustvarjeno za to aplikacijo s Tone.js.
+
+horn.wav, rain.wav, laugh.wav, fart.wav, thunder.wav
+  BigSoundBank, avtor Joseph Sardin, licenca CC0 (javna last). Izrezano in izenačeno za to aplikacijo.
+  horn:    https://bigsoundbank.com/klaxon-poire-de-velo-1-s0972.html
+  rain:    https://bigsoundbank.com/summer-rain-on-terrace-s1019.html
+  laugh:   https://bigsoundbank.com/laughing-boy-of-16-months-s0980.html
+  fart:    https://bigsoundbank.com/flatulence-4-s1031.html
+  thunder: https://bigsoundbank.com/thunder-4-s3115.html
