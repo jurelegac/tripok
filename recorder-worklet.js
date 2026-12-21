@@ -58,6 +58,11 @@ class PcmTap extends AudioWorkletProcessor {
     const input = inputs[0];
     if (!input || !input.length) {      // mikrofon zaprt: pre-roll izprazni
       this.ringFill = 0;
+      if (this.recording && !this.ringSize) {   // izvoz ritma: tudi popolna tišina je del posnetka
+        for (const parts of this.parts) parts.push(new Float32Array(128));
+        this.length += 128;
+        if (this.length >= 16384) this.flush();
+      }
       return true;
     }
     if (!this.recording && this.ringSize) {

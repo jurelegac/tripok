@@ -86,7 +86,9 @@ const REC = {
 
 // Zvočni pogon
 const PITCH_MODE = "grain";              // "tape" = višji zvok je hitrejši (kot plošča), "grain" = dolžina ostane enaka
-const LATENCY = 0.03;                   // sekunde: dovolj kratko, da plošča sledi prstu, in dovolj dolgo, da ne prasketa
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+// sekunde: dovolj kratko, da plošča sledi prstu, in dovolj dolgo, da ne prasketa (Android potrebuje večjo rezervo)
+const LATENCY = IS_ANDROID ? 0.08 : 0.03;
 const HALL_IR = "ir/musikvereinsaal.wav"; // posnetek dvorane (Voxengo, prosto za uporabo, glej ir/LICENSE-voxengo.txt)
 
 // Vrtljivi gumbi izbranega zvoka. ADSR časi so eksponentni (kot v Abletonovem Simplerju).
@@ -122,8 +124,22 @@ const gate = new Tone.Gain(1).connect(limiter);
 const masterBus = new Tone.Gain(0.8).connect(gate);
 // Dvorana: konvolucija s posnetkom prave koncertne dvorane (Musikverein, Dunaj)
 const reverb = new Tone.Convolver({ url: HALL_IR, normalize: true });
-reverb.chain(new Tone.Gain(2), masterBus);   // +6 dB: normaliziran posnetek dvorane je tih
+const reverbOut = new Tone.Gain(2);          // +6 dB: normaliziran posnetek dvorane je tih
+reverb.connect(reverbOut);
 const reverbIn = new Tone.Filter(220, "highpass").connect(reverb); // brez blata v nizkih tonih
+
+// Konvolucija je draga, zato teče samo, dokler ima kateri od kanalov vklopljeno dvorano (in še toliko, da odmev izzveni).
+const HALL_TAIL_MS = 4000;
+let hallOn = false, hallTimer;
+function refreshHall() {
+  clearTimeout(hallTimer);
+  if (allChannels().some((t) => t.on.dvorana)) {
+    if (!hallOn) reverbOut.connect(masterBus);
+    hallOn = true;
+  } else if (hallOn) {
+    hallTimer = setTimeout(() => { reverbOut.disconnect(masterBus); hallOn = false; }, HALL_TAIL_MS);
+  }
+}
 
 // ================= Gradniki efektov =================
 // Poveže zaporedje vozlišč; podpira Tone vozlišča in naše sestavljene efekte ({input, output}).
@@ -134,60 +150,115 @@ function link(...nodes) {
   }
 }
 
-// Vklopljiv efekt: suh signal gre mimo, obdelan skozi verigo; "wet" ju mehko meša.
-function switchable(chain) {
-  const input = new Tone.Gain();
-  const mix = new Tone.CrossFade(0);
-  input.connect(mix.a);
-  input.chain(...chain, mix.b);
-  return { input, wet: mix.fade, connect: (n) => mix.connect(n) };
+// Vklopljiv efekt: suh signal gre mimo, obdelan skozi verigo, ki nastane šele ob vklopu in po izklopu izgine.
+// Izklopljen efekt zato ne porablja procesorja – na telefonih Android je to razlika med čistim zvokom in pokanjem.
+// build() vrne vozlišča { chain: zaporedje, extra: pomožna vozlišča }.
+const FX_FADE = 0.05;                    // sekunde: mehak vklop in izklop
+function switchable(build) {
+  const input = new Tone.Gain(), output = new Tone.Gain(), dry = new Tone.Gain(1);
+  input.chain(dry, output);
+  let fx = null, timer;
+  return {
+    input,
+    get nodes() { return fx; },          // null, dokler je efekt izklopljen
+    connect: (n) => output.connect(n),
+    set(wet) {                           // 0 = izklopljeno; krivulja enake moči kot Tone.CrossFade
+      clearTimeout(timer);
+      if (wet && !fx) {
+        fx = build();
+        fx.wet = new Tone.Gain(0);
+        input.chain(...fx.chain, fx.wet, output);
+      }
+      dry.gain.rampTo(Math.cos((wet * Math.PI) / 2), FX_FADE, Tone.immediate());
+      if (!fx) return;
+      fx.wet.gain.rampTo(Math.sin((wet * Math.PI) / 2), FX_FADE, Tone.immediate());
+      if (!wet) timer = setTimeout(() => {
+        const old = fx;
+        fx = null;
+        input.disconnect(old.chain[0]);
+        [...old.chain, old.wet, ...(old.extra ?? [])].forEach((n) => n.dispose());
+      }, 250);
+    },
+  };
 }
 
 // Robot: obročna modulacija (glas × sinus 50 Hz) + kratek resonančni odmev = kovinski glas.
-function makeRobot() {
+const makeRobot = () => switchable(() => {
   const ring = new Tone.Gain(0);
-  new Tone.Oscillator(50, "sine").start().connect(ring.gain);
+  const osc = new Tone.Oscillator(50, "sine").start(Tone.immediate());
+  osc.connect(ring.gain);
   const comb = new Tone.FeedbackCombFilter({ delayTime: 0.011, resonance: 0.55 });
-  return switchable([ring, comb, new Tone.Gain(0.95)]);
-}
+  return { chain: [ring, comb, new Tone.Gain(0.95)], extra: [osc] };
+});
 
 // Pošast: 9 poltonov nižje, rahlo hripavo, poudarjeni nizki toni.
-function makeMonster() {
-  return switchable([
+const makeMonster = () => switchable(() => ({
+  chain: [
     new Tone.PitchShift({ pitch: -9, windowSize: 0.09 }),
     new Tone.Distortion({ distortion: 0.35, oversample: "2x" }),
     new Tone.EQ3({ low: 6, mid: 0, high: -8 }),
     new Tone.Filter(2800, "lowpass"),
-  ]);
+  ],
+}));
+
+const makeSpace = () => switchable(() => ({
+  chain: [new Tone.Phaser({ frequency: 0.5, octaves: 4, baseFrequency: 300, wet: 1 })],
+}));
+
+// Odmev in feedback sledita tempu kanala, zato si zapomnita čas zakasnitve tudi, ko sta izklopljena.
+const ECHO_FEEDBACK = 0.38;
+function makeEcho() {
+  let sec = 0.3;
+  const fx = switchable(() => ({
+    chain: [new Tone.FeedbackDelay({ delayTime: sec, feedback: ECHO_FEEDBACK, maxDelay: 2, wet: 1 })],
+  }));
+  return Object.assign(fx, {
+    delay(s) { sec = s; fx.nodes?.chain[0].delayTime.rampTo(s, 0.1); },
+    mute(m) { fx.nodes?.chain[0].feedback.rampTo(m ? 0 : ECHO_FEEDBACK, 0.05); },   // stop: odmev se izprazni
+  });
 }
 
 // Feedback: zanka zakasnitve (kot Abletonov Echo). Znotraj zanke sta filter in mehko
 // nasičenje, zato se zvok pri velikem feedbacku nalaga in "poje", nikoli pa ne eksplodira.
+// Tudi zanka nastane šele, ko gumb zavrtiš z ničle.
+const FEEDBACK_TAIL_MS = 2500;           // zadnja ponovitev lahko zamuja do 2 s
 function makeFeedback() {
   const input = new Tone.Gain();
   const output = new Tone.Gain();
-  const send = new Tone.Gain(0);
-  const delay = new Tone.Delay({ delayTime: 0.375, maxDelay: 2 });
-  const sat = new Tone.WaveShaper((x) => Math.tanh(x), 2048); // tihi signal ×1, glasen se mehko omeji
-  const loop = new Tone.Gain(0);
   input.connect(output);                                   // suh signal
-  // enopolna filtra: nikjer ne ojačata, zato zanka pri vsaki ponovitvi zagotovo potemni in utihne
-  const hp = new Tone.OnePoleFilter(150, "highpass");
-  const lp = new Tone.OnePoleFilter(3200, "lowpass");
-  input.chain(send, delay, hp, lp, sat);
-  sat.connect(loop);
-  loop.connect(delay);                                     // zanka
-  sat.connect(output);
-  let amount = 0, muted = false;
+  let amount = 0, muted = false, sec = 0.375, n = null, timer;
+  const build = () => {
+    const send = new Tone.Gain(0);
+    const delay = new Tone.Delay({ delayTime: sec, maxDelay: 2 });
+    const sat = new Tone.WaveShaper((x) => Math.tanh(x), 2048); // tihi signal ×1, glasen se mehko omeji
+    const loop = new Tone.Gain(0);
+    // enopolna filtra: nikjer ne ojačata, zato zanka pri vsaki ponovitvi zagotovo potemni in utihne
+    const hp = new Tone.OnePoleFilter(150, "highpass");
+    const lp = new Tone.OnePoleFilter(3200, "lowpass");
+    input.chain(send, delay, hp, lp, sat);
+    sat.connect(loop);
+    loop.connect(delay);                                   // zanka
+    sat.connect(output);
+    return { send, delay, hp, lp, sat, loop };
+  };
   const apply = () => {
+    clearTimeout(timer);
+    if (amount && !n) n = build();
+    if (!n) return;
     const a = muted ? 0 : amount;
-    send.gain.rampTo(Math.min(1, a * 1.4), 0.05);
-    loop.gain.rampTo(0.92 * Math.sqrt(a), 0.05);           // pri 100 % dolgo, a vedno ugasne
+    n.send.gain.rampTo(Math.min(1, a * 1.4), 0.05);
+    n.loop.gain.rampTo(0.92 * Math.sqrt(a), 0.05);         // pri 100 % dolgo, a vedno ugasne
+    if (!amount) timer = setTimeout(() => {
+      const old = n;
+      n = null;
+      input.disconnect(old.send);
+      Object.values(old).forEach((x) => x.dispose());
+    }, FEEDBACK_TAIL_MS);
   };
   return {
     input,
-    delay,
-    connect: (n) => output.connect(n),
+    connect: (x) => output.connect(x),
+    delay(s) { sec = s; n?.delay.delayTime.rampTo(s, 0.1); },
     set(v) { amount = v; apply(); },
     mute(m) { muted = m; apply(); },                       // stop: zanka se izprazni
   };
@@ -201,8 +272,8 @@ function makeTrack(r) {
   const fx = {
     posast: makeMonster(),
     robot: makeRobot(),
-    vesolje: new Tone.Phaser({ frequency: 0.5, octaves: 4, baseFrequency: 300, wet: 0 }),
-    odmev: new Tone.FeedbackDelay({ delayTime: 0.3, feedback: 0.38, maxDelay: 2, wet: 0 }),
+    vesolje: makeSpace(),
+    odmev: makeEcho(),
   };
   const feedback = makeFeedback();
   const fader = new Tone.Gain(faderGain(FADER_UNITY));
@@ -346,8 +417,8 @@ const stepSeconds = (t) => (60 / bpm) * (4 / t.div);
 function updateTiming(t) {
   const s = stepSeconds(t);
   // odmev in feedback sledita tempu kanala (1/2 in 3/4 koraka)
-  t.fx.odmev.delayTime.rampTo(Math.min(1.9, Math.max(0.05, s / 2)), 0.1);
-  t.feedback.delay.delayTime.rampTo(Math.min(1.9, Math.max(0.05, s * 0.75)), 0.1);
+  t.fx.odmev.delay(Math.min(1.9, Math.max(0.05, s / 2)));
+  t.feedback.delay(Math.min(1.9, Math.max(0.05, s * 0.75)));
 }
 
 new Tone.Loop((time) => {
@@ -521,7 +592,7 @@ function makeTap(channels, preRollSec = 0) {
 
 function loadTaps() {
   // Neposredno prek audioWorklet: Tone.addAudioWorkletModule naloži le svoj modul.
-  tapsReady ??= Tone.getContext().rawContext.audioWorklet.addModule("recorder-worklet.js?v=2").then(() => {
+  tapsReady ??= Tone.getContext().rawContext.audioWorklet.addModule("recorder-worklet.js?v=3").then(() => {
     micTap = makeTap(1, PRE_ROLL_SEC);
     mixTap = makeTap(2);
     Tone.connect(clipper, mixTap.node);
@@ -1081,8 +1152,9 @@ document.querySelectorAll(".oct").forEach((b) => {
 function applyEffect(t, name) {
   if (name === "nazaj") return;          // velja za vsak naslednji udarec
   const wet = t.on[name] ? FX_WET[name] : 0;
-  const param = name === "dvorana" ? t.reverbSend.gain : t.fx[name].wet;
-  param.rampTo(wet, 0.05);
+  if (name !== "dvorana") { t.fx[name].set(wet); return; }
+  refreshHall();
+  t.reverbSend.gain.rampTo(wet, 0.05);
 }
 
 fxEls.forEach((el) => {
@@ -1222,7 +1294,7 @@ function stopPlayback() {
   });
   allChannels().forEach((t) => {
     t.feedback.mute(true);
-    t.fx.odmev.feedback.rampTo(0, 0.05);
+    t.fx.odmev.mute(true);
   });
   refreshDecks();
   // ko se zanke izpraznijo, je izhod spet odprt (MIDI tipke igrajo tudi med stopom)
@@ -1235,7 +1307,7 @@ function openGate() {
   clearTimeout(unmuteTimer);
   allChannels().forEach((t) => {
     t.feedback.mute(false);
-    t.fx.odmev.feedback.rampTo(0.38, 0.05);
+    t.fx.odmev.mute(false);
   });
   gate.gain.rampTo(1, 0.03);
 }
