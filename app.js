@@ -1138,6 +1138,7 @@ divEls.forEach((el) => {
 // ================= Oktave =================
 document.querySelectorAll(".oct").forEach((b) => {
   b.addEventListener("click", () => {
+    if (b.dataset.deck) { deckOctave(b.dataset.deck, +b.dataset.dir); return; }
     const r = +b.dataset.track;
     const t = tracks[r];
     const o = Math.max(-OCTAVES, Math.min(OCTAVES, t.octave + +b.dataset.dir));
@@ -1762,10 +1763,81 @@ function syncDecks(now, time) {
   }
 }
 
-// Zvok za ploščo, naprej ali obrnjen. Melodija se izpiše kot osem tonov v taktu.
-function deckSound({ fwd, rev, notes }, backwards) {
+// Hitrejše (k > 1) ali počasnejše branje: višji zvok je krajši, nižji daljši. Pri višanju povpreči
+// preskočene vzorce, da visoki toni ne zapiskajo.
+function resample(x, k) {
+  const out = new Float32Array(Math.max(1, Math.floor(x.length / k)));
+  const wide = Math.max(1, Math.round(k));
+  for (let i = 0; i < out.length; i++) {
+    const p = i * k, j = Math.floor(p), f = p - j;
+    let sum = 0;
+    for (let w = 0; w < wide; w++) {
+      const a = x[j + w] || 0;
+      sum += a + ((x[j + w + 1] || 0) - a) * f;
+    }
+    out[i] = sum / wide;
+  }
+  return out;
+}
+
+// Raztegne zvok na želeno dolžino, višina ostane (WSOLA): kosi po 30–80 ms se prekrivajo, vsak naslednji se
+// začne tam, kjer se val najbolje ujema s prejšnjim – zato ton ne utripa.
+function stretch(x, len, sr) {
+  const hop = Math.round(sr * 0.04 * Math.min(1, Math.max(0.35, x.length / len))), size = hop * 2, reach = Math.round(sr * 0.012);
+  const out = new Float32Array(len);
+  const at = (i) => x[i] || 0;
+  let from = 0;
+  for (let o = 0; o < len; o += hop) {
+    if (o) {
+      const want = from + hop, near = Math.round((o * x.length) / len);
+      const score = (c) => {
+        let sum = 0, power = 1e-9;
+        for (let i = 0; i < hop; i += 8) { const v = at(c + i); sum += at(want + i) * v; power += v * v; }
+        return sum / Math.sqrt(power);
+      };
+      const search = (lo, hi, step) => {
+        let best = lo, top = -Infinity;
+        for (let c = lo; c <= hi; c += step) { const v = score(c); if (v > top) { top = v; best = c; } }
+        return best;
+      };
+      const rough = search(near - reach, near + reach, 6);
+      from = search(rough - 5, rough + 5, 1);
+    }
+    for (let i = 0; i < size && o + i < len; i++) {
+      const w = o === 0 && i < hop ? 1 : 0.5 - 0.5 * Math.cos((Math.PI * i) / hop);
+      out[o + i] += at(from + i) * w;
+    }
+  }
+  // enaka glasnost kot prej, vrh nikoli nad REC.peak
+  const power = (a) => a.reduce((sum, v) => sum + v * v, 0) / a.length;
+  const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-9);
+  const gain = Math.min(Math.sqrt(power(x) / (power(out) + 1e-12)), REC.peak / peak);
+  return out.map((v) => v * gain);
+}
+
+// Oktava plošče deluje kot pri likih: bobni so višji in krajši, drugi zvoki ohranijo dolžino in s tem takt.
+function shiftOctave(x, sr, octave, drum) {
+  if (!octave) return x;
+  const y = resample(x, Math.pow(2, octave));
+  return drum || PITCH_MODE === "tape" ? y : stretch(y, x.length, sr);
+}
+
+function deckOctave(id, dir) {
+  const d = decks[id];
+  if (!d.snd) { toast(DJ_HINT); return; }
+  const o = Math.max(-OCTAVES, Math.min(OCTAVES, d.ch.octave + dir));
+  if (o === d.ch.octave) { toast(o > 0 ? "Highest octave (C7)" : "Lowest octave (C1)"); return; }
+  d.ch.octave = o;
+  fillDeck(id, true);                    // plošča se vrti naprej, zvok se zamenja brez klika
+  if (selected !== id) select(id);
+  toast(`deck ${id}: C${4 + o}`);
+}
+
+// Zvok za ploščo, naprej ali obrnjen, v izbrani oktavi. Melodija se izpiše kot osem tonov v taktu.
+function deckSound({ fwd, rev, notes, drum }, backwards, octave = 0) {
   const buf = backwards ? rev : fwd;
-  const x = buf.getChannelData(0), sr = buf.sampleRate;
+  const sr = buf.sampleRate;
+  const x = shiftOctave(buf.getChannelData(0), sr, octave, drum);
   if (!notes) return { data: x.slice(), sr };
   const grid = 15 / bpm;
   const step = Math.round(grid * Math.pow(2, Math.round(Math.log2(NOTE_SEC / grid))) * sr);
@@ -1792,7 +1864,7 @@ function playBuffer(data, sr) {
 function fillDeck(id, keep) {
   const d = decks[id];
   if (!d.snd) return;
-  const { data, sr } = deckSound(d.snd, !!d.ch.on.nazaj);
+  const { data, sr } = deckSound(d.snd, !!d.ch.on.nazaj, d.ch.octave);
   d.dur = data.length / sr;
   d.noteBpm = bpm;
   const running = transport.state === "started";

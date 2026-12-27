@@ -355,6 +355,12 @@ button:focus { outline: none; }
 }
 .deck-load::before { content: ""; position: absolute; inset: -8px; }   /* večja površina za prst */
 .deck-load:active { transform: scale(1.25); }
+/* oktava plošče: telefon roza (+ levo, - desno), iPad belo ob črki A oziroma B */
+#dj .oct { color: var(--bg); }
+#octAup { left: 229px; top: 330px; }
+#octAdown { left: 274px; top: 331px; }
+#octBup { left: 229px; top: 405px; }
+#octBdown { left: 274px; top: 406px; }
 #xfadeMid { position: absolute; left: 159.5px; top: 374px; width: 1px; height: 27px; background: var(--grey); }
 #xfade { position: absolute; left: 29px; top: 368px; padding: 10px 0; }   /* odmik = večja površina za prst */
 .dj-btn {
@@ -658,6 +664,11 @@ html:has(.editing, .dj), body:has(.editing, .dj), #app:is(.editing, .dj) { backg
 #app:not(.ipad) .deck.selected::after { display: none; }
 .ipad #loadA { left: 666px !important; top: 308px !important; }
 .ipad #loadB { left: 985px !important; top: 308px !important; }
+.ipad #dj .oct { color: var(--white); top: 298px; }
+.ipad #octAdown { left: 626px; }
+.ipad #octAup { left: 718px; }
+.ipad #octBdown { left: 941px; }
+.ipad #octBup { left: 1033px; }
 .ipad #xfadeV { position: absolute; left: 821px; top: 346px; }
 .xfade-label { position: absolute; margin: 0; font: 400 12px/15px "Inter", system-ui, sans-serif; color: #000; pointer-events: none; }
 .ipad .phone-only { display: none; }
