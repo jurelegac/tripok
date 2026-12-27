@@ -1038,7 +1038,7 @@ function select(r) {
   const onDeck = r in decks;
   if (!onDeck) lastTrack = r;
   const t = chan();
-  // na ploščo vplivajo efekti, filter in feedback; ostali gumbi zbledijo
+  // na ploščo vplivajo hitrost, efekti, filter in feedback; ostali gumbi zbledijo
   appEl.classList.toggle("on-deck", onDeck);
   pickEls.forEach((el) => el.classList.toggle("selected", el.dataset.deck === r));
   shapeEls.forEach((el, i) => el.classList.toggle("selected", i === r && (isIpad() || !!tracks[i].fwd)));
@@ -1047,7 +1047,7 @@ function select(r) {
   for (const k in knobEls) knobEls[k].setValue(t.knobs[k], false);
   bpmSlider.setValue(bpm, false);
   bpmInput.value = bpm;
-  divEls.forEach((el) => el.classList.toggle("on", +el.dataset.div === t.div));
+  showDiv();
   fxEls.forEach((el) => el.classList.toggle("on", !!t.on[el.dataset.fx]));
 }
 
@@ -1125,11 +1125,17 @@ bpmInput.addEventListener("blur", () => {
 });
 
 // ================= Hitrost 1/1 … 1/8 =================
+function showDiv() {
+  const div = selected in decks ? deckDiv(selected) : tracks[lastTrack].div;
+  divEls.forEach((b) => b.classList.toggle("on", +b.dataset.div === div));
+}
+
 divEls.forEach((el) => {
   el.addEventListener("click", () => {
+    if (selected in decks) { setDeckDiv(selected, +el.dataset.div); return; }
     const t = tracks[lastTrack];
     t.div = +el.dataset.div;
-    divEls.forEach((b) => b.classList.toggle("on", b === el));
+    showDiv();
     updateTiming(t);
     needsSound();
   });
@@ -1702,10 +1708,11 @@ const LOOP_TRIM = 0.15;                  // za toliko dobe je zvok lahko daljši
 const NOTE_SEC = 0.225;                  // približna dolžina tona melodije, zaokrožena na takt
 const DECK_KNOBS = ["filter", "feedback"];
 const DJ_HINT = "Tap A or B to load a sound";
+// div = ročno izbrana hitrost (1/1 … 1/8); null = dolžina zanke se prilagodi dolžini zvoka
 // origin = šestnajstinka, kjer se zanka začne; from = od katere šestnajstinke velja usklajevanje
 const makeDeck = (id) => ({
   id, el: $("deck" + id), node: null, ch: null, snd: null, cut: null,
-  dur: 0, beats: 1, origin: 0, from: 0, angle: 0, shown: null,
+  dur: 0, beats: 1, div: null, origin: 0, from: 0, angle: 0, shown: null,
 });
 const decks = { A: makeDeck("A"), B: makeDeck("B") };
 const djEl = $("dj"), xfadeEl = $("xfade");
@@ -1739,6 +1746,8 @@ function refreshDecks() {
 }
 
 // Zanka = 1 ali 2 dobi, daljši zvok pa dobi cele takte (4, 8, 12 … dob). Višina zvoka se s tempom ne spremeni.
+// Ročno izbrana hitrost je kot pri likih: zvok se oglasi na vsak korak (1/1 = takt … 1/8 = pol dobe), daljši se
+// prekine; pri melodiji ima vsak ton svoj korak.
 function tempoDecks() {
   const beat = 60 / bpm;
   for (const id in decks) {
@@ -1748,9 +1757,29 @@ function tempoDecks() {
       if (d.noteBpm !== bpm) d.timer = setTimeout(() => fillDeck(id, true), 120);
     }
     const need = d.dur / beat - LOOP_TRIM;
-    d.beats = need <= 1 ? 1 : need <= 2 ? 2 : Math.ceil(need / 4) * 4;
+    d.beats = d.div ? (4 / d.div) * (d.snd?.notes?.length ?? 1)
+      : need <= 1 ? 1 : need <= 2 ? 2 : Math.ceil(need / 4) * 4;
     deckSend(id, "tempo", { loop: d.beats * beat, turn: TURN_BEATS * beat });
   }
+  if (selected in decks) showDiv();
+}
+
+// Hitrost, ki jo kaže rdeč gumb; pri samodejni zanki tista, ki ji ustreza (daljše zanke nimajo gumba).
+function deckDiv(id) {
+  const d = decks[id];
+  return !d.snd ? null : d.div ?? (4 / d.beats) * (d.snd.notes?.length ?? 1);
+}
+
+// Rdeči gumbi 1/1 … 1/8. Ponoven dotik izbranega gumba vrne samodejno dolžino (cel zvok).
+function setDeckDiv(id, div) {
+  const d = decks[id];
+  if (!d.snd) { toast(DJ_HINT); return; }
+  d.div = d.div === div ? null : div;
+  d.ch.div = d.div ?? DEFAULT_DIV;       // odmev in feedback sledita hitrosti
+  updateTiming(d.ch);
+  if (d.snd.notes) fillDeck(id, true);   // toni melodije se izpišejo na nove korake
+  else tempoDecks();
+  toast(`deck ${id}: ${d.div ? `1/${d.div}` : "whole sound"}`);
 }
 
 // Kliče skupna ura na vsako šestnajstinko, 0,2 s vnaprej.
@@ -1834,13 +1863,13 @@ function deckOctave(id, dir) {
 }
 
 // Zvok za ploščo, naprej ali obrnjen, v izbrani oktavi. Melodija se izpiše kot osem tonov v taktu.
-function deckSound({ fwd, rev, notes, drum }, backwards, octave = 0) {
+function deckSound({ fwd, rev, notes, drum }, backwards, octave = 0, div = null) {
   const buf = backwards ? rev : fwd;
   const sr = buf.sampleRate;
   const x = shiftOctave(buf.getChannelData(0), sr, octave, drum);
   if (!notes) return { data: x.slice(), sr };
   const grid = 15 / bpm;
-  const step = Math.round(grid * Math.pow(2, Math.round(Math.log2(NOTE_SEC / grid))) * sr);
+  const step = Math.round((div ? (grid * 16) / div : grid * Math.pow(2, Math.round(Math.log2(NOTE_SEC / grid)))) * sr);
   const data = new Float32Array(step * notes.length), edge = Math.round(sr * 0.01);
   notes.forEach((note, n) => {
     const k = Math.pow(2, note / 12);
@@ -1864,7 +1893,7 @@ function playBuffer(data, sr) {
 function fillDeck(id, keep) {
   const d = decks[id];
   if (!d.snd) return;
-  const { data, sr } = deckSound(d.snd, !!d.ch.on.nazaj, d.ch.octave);
+  const { data, sr } = deckSound(d.snd, !!d.ch.on.nazaj, d.ch.octave, d.div);
   d.dur = data.length / sr;
   d.noteBpm = bpm;
   const running = transport.state === "started";
@@ -1883,6 +1912,11 @@ async function loadDeck(id, snd) {
     Tone.connect(d.node, d.ch.input);
     setXfade(+xfadeEl.value);
   }
+  if (d.cut?.raw !== snd.cut?.raw) {      // nov zvok začne s samodejno dolžino, drugačen rez istega zvoka jo ohrani
+    d.div = null;
+    d.ch.div = DEFAULT_DIV;
+    updateTiming(d.ch);
+  }
   Object.assign(d, { snd, cut: snd.cut });
   d.ch.fwd = snd.fwd;
   d.el.classList.remove("empty");
@@ -1894,7 +1928,7 @@ async function loadDeck(id, snd) {
 function clearDecks() {
   Object.values(decks).forEach((d) => {
     clearTimeout(d.timer);
-    Object.assign(d, { snd: null, cut: null, dur: 0 });
+    Object.assign(d, { snd: null, cut: null, dur: 0, div: null });
     d.el.classList.add("empty");
     deckSend(d.id, "clear");
     if (!d.ch) return;

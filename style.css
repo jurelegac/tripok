@@ -273,7 +273,7 @@ button:focus { outline: none; }
 .pick:active::after { background: rgba(255, 255, 255, .4); }
 
 /* Izbrana je plošča: gumbi, ki nanjo ne vplivajo, zbledijo */
-.on-deck :is(#attack, #decay, #sustain, #release, #pitch, .div-btn) { opacity: .35; pointer-events: none; }
+.on-deck :is(#attack, #decay, #sustain, #release, #pitch) { opacity: .35; pointer-events: none; }
 
 /* ---------- Efekti ---------- */
 .fx {
