@@ -638,6 +638,7 @@ function queueSound(r, bufs) {
     t.live = t.cur;
     t.fade = null;
   }
+  showGrain();
 }
 
 // ================= Snemanje brez izgub (AudioWorklet) =================
@@ -699,7 +700,7 @@ const recTimer = $("recTimer"), editTimer = $("editTimer");
 const mixTimer = $("mixTimer");
 const bpmSlider = $("bpm");
 const bpmInput = $("bpmInput");
-const mixBtns = [$("mixRec"), $("djRec"), $("grainRec")];   // isto snemanje iz glavnega, DJ in grain okna
+const mixBtns = [$("mixRec"), $("djRec"), $("grainRec")];   // isto snemanje skladbe iz glavnega, DJ in grain okna
 const mixTimers = [mixTimer, $("djTimer"), $("grainTimer")];
 const toastEl = $("toast");
 const knobEls = Object.fromEntries(Object.keys(KNOBS).map((k) => [k, $(k)]));
@@ -913,7 +914,8 @@ function onDoubleTap(el, fn) {
 }
 
 // ================= Snemanje zvoka z mikrofonom =================
-async function startMicRecording(r) {
+// grain = snemanje iz okna grain: zvok gre naravnost v lik, brez okna zvoka.
+async function startMicRecording(r, grain = false) {
   if (micRec || micBusy) return;
   micBusy = true;
   try {
@@ -929,7 +931,7 @@ async function startMicRecording(r) {
     console.warn(err);
     return;
   }
-  if (edit?.r !== r) {                   // okno se je medtem zaprlo
+  if (grain ? !appEl.classList.contains("graining") : edit?.r !== r) {   // okno se je medtem zaprlo
     closeMic();
     micBusy = false;
     setAudioSession("playback");
@@ -937,21 +939,26 @@ async function startMicRecording(r) {
   }
   // star zvok igra naprej, dokler ga nov ne zamenja – glasba ne zastane
   micTap.start();
-  micRec = { track: r, t0: performance.now(), timeout: setTimeout(stopMicRecording, MAX_REC_SEC * 1000) };
+  micRec = { track: r, grain, t0: performance.now(), timeout: setTimeout(stopMicRecording, MAX_REC_SEC * 1000) };
   micBusy = false;
   shapeEls[r]?.classList.add("recording");
   editorEl.classList.add("recording");
+  if (grain) {
+    grainRecBtn.classList.add("recording");
+    toast("Recording a sound – tap to stop", 3000);
+  }
   tickTimers();
 }
 
 async function stopMicRecording() {
   if (!micRec) return;
-  const { track: r, timeout } = micRec;
+  const { track: r, grain, timeout } = micRec;
   clearTimeout(timeout);
   micRec = null;
   micBusy = true;
   shapeEls[r]?.classList.remove("recording");
   editorEl.classList.remove("recording");
+  if (grain) grainRecBtn.classList.remove("recording");
   const gen = resetGen;
   try {
     const [data] = await micTap.stop();
@@ -963,7 +970,10 @@ async function stopMicRecording() {
     const bufs = prepareRecording(data, Tone.getContext().sampleRate);
     if (!bufs) { toast("The recording is too short"); return; }
     micBusy = false;
-    if (edit?.r === r) loadSound(bufs);  // star zvok igra naprej; nov nastopi šele ob OK
+    if (grain && edit?.r !== r) {        // telefon: okno zvoka ni odprto, posnetek gre naravnost v lik
+      const cut = { ...bufs, start: 0, end: bufs.raw.length / bufs.sr, fade: 0, sample: null, notes: null, drum: false };
+      queueSound(r, { ...cutSound(bufs.raw, bufs.sr), notes: null, drum: false, cut });
+    } else if (edit?.r === r) loadSound(bufs);  // star zvok igra naprej; nov nastopi šele ob OK
   } catch (err) {
     toast("Recording failed");
     console.warn(err);
@@ -977,6 +987,7 @@ function cancelMicRecording() {
   if (!micRec) return;
   clearTimeout(micRec.timeout);
   shapeEls[micRec.track]?.classList.remove("recording");
+  if (micRec.grain) grainRecBtn.classList.remove("recording");
   editorEl.classList.remove("recording");
   micRec = null;
   micTap.stop();
@@ -1338,7 +1349,7 @@ async function toggleMix() {
   download(new Blob([encodeWav(chans, Tone.getContext().sampleRate)], { type: "audio/wav" }), fileName());
   toast("WAV saved to Downloads");
 }
-mixBtns.forEach((b) => b.addEventListener("click", toggleMix));
+mixBtns.filter((b) => b.id !== "grainRec").forEach((b) => b.addEventListener("click", toggleMix));   // grain ima svojo logiko
 
 // WAV 24 bit stereo, nestisnjen (studijska kakovost, odpre se v Abletonu in na telefonu).
 function encodeWav(chans, sr) {
@@ -1722,7 +1733,7 @@ function previewCut() {
   const play = (i) => {
     const note = MIDI_ROOT + (t.notes ? t.notes[i] : 0);
     pv.voice = trigger(t, Tone.immediate(), { note, duration: t.notes ? 0.22 : soundLength(t, buf, note) });
-    pv.src = pv.voice.src;
+    pv.src = pv.voice?.src;              // brez glasu, kadar zvok igra kot oblak zrn
     if (t.notes && i + 1 < t.notes.length) pv.timer = setTimeout(play, 240, i + 1);
   };
   play(0);
@@ -2108,7 +2119,7 @@ for (const id in decks) {
 // Figma, okvira 117:2 (telefon) in 117:89 (iPad). Prst na polju: levo–desno = mesto v zvoku, gor–dol = višina.
 // Dotik zrna vklopi: dokler prst drži, zvok lebdi na izbranem mestu, potem lik igra zrna od tam v ritmu.
 // Dvojni dotik zrna izklopi in lik igra spet cel zvok.
-const grainEl = $("grain"), grainPad = $("grainPad"), grainDot = $("grainDot"), grainBtn = $("grainOpen");
+const grainEl = $("grain"), grainPad = $("grainPad"), grainRecBtn = $("grainRec"), grainBtn = $("grainOpen");
 const grainKnobEls = Object.fromEntries(Object.entries(GRAIN_KNOBS).map(([k, v]) => [k, $(v.el)]));
 const grainData = new WeakMap();         // posnetek → { key, levels }
 let grainReady = null, grainKey = 0, grainFinger = null;
@@ -2174,29 +2185,37 @@ function showGrain() {
   grainEl.classList.toggle("on", g.on);
   if (!appEl.classList.contains("graining")) return;
   for (const k in grainKnobEls) grainKnobEls[k].setValue(g.knobs[k], false);
-  moveGrainDot(g);
-  drawGrainWave(t.on.nazaj ? t.rev : t.fwd);
+  drawGrainWave(t);
 }
 
-function moveGrainDot(g) {
-  const w = grainPad.clientWidth - grainDot.offsetWidth, h = grainPad.clientHeight - grainDot.offsetHeight;
-  grainDot.style.transform = `translate(${g.at * w}px, ${(0.5 - g.pitch / GRAIN_PITCH / 2) * h}px)`;
-}
+// Zvok na zelenem polju; nov zvok velja že, ko še čaka na svoj korak.
+function grainBuf(t) { const s = t.pending ?? t; return t.on.nazaj ? s.rev : s.fwd; }
 
-function drawGrainWave(buf) {
-  const c = grainPad.querySelector("canvas"), g = c.getContext("2d");
-  const inset = grainDot.offsetWidth / 2, w = grainPad.clientWidth, h = grainPad.clientHeight;
+// Slika zvoka; izbrano mesto je rdeča črtica, kadar so zrna vklopljena.
+const GRAIN_INSET = 18;                  // rob polja, da prst doseže tudi začetek in konec zvoka
+let grainWave = { buf: null, bars: 0, tops: [] };
+function drawGrainWave(t) {
+  const buf = grainBuf(t), c = grainPad.querySelector("canvas"), g = c.getContext("2d");
+  const w = grainPad.clientWidth, h = grainPad.clientHeight, bars = Math.floor((w - 2 * GRAIN_INSET) / 4);
   Object.assign(c, { width: w * 2, height: h * 2 });
   g.scale(2, 2);
-  if (!buf) return;
-  const x = buf.getChannelData(0), bars = Math.floor((w - 2 * inset) / 4), n = x.length / bars;
-  const tops = Array.from({ length: bars }, (_, b) => {
-    let top = 0;
-    for (let i = Math.floor(b * n); i < (b + 1) * n && i < x.length; i++) top = Math.max(top, Math.abs(x[i]));
-    return top;
+  if (!buf || bars < 1) return;
+  if (grainWave.buf !== buf || grainWave.bars !== bars) {
+    const x = buf.getChannelData(0), n = x.length / bars;
+    const tops = Array.from({ length: bars }, (_, b) => {
+      let top = 0;
+      for (let i = Math.floor(b * n); i < (b + 1) * n && i < x.length; i++) top = Math.max(top, Math.abs(x[i]));
+      return top;
+    });
+    const most = Math.max(...tops, 1e-6);
+    grainWave = { buf, bars, tops: tops.map((v) => v / most) };
+  }
+  const here = t.grain.on ? Math.round(t.grain.at * (bars - 1)) : -1;
+  grainWave.tops.forEach((v, b) => {
+    const s = b === here ? h * 0.9 : Math.max(2, v * h * 0.8);
+    g.fillStyle = b === here ? "#ff0000" : "#000";
+    g.fillRect(GRAIN_INSET + b * 4 + 1, (h - s) / 2, 2, s);
   });
-  const most = Math.max(...tops, 1e-6);
-  tops.forEach((v, b) => { const s = Math.max(2, (v / most) * h * 0.8); g.fillRect(inset + b * 4 + 1, (h - s) / 2, 2, s); });
 }
 
 async function openGrain() {
@@ -2208,13 +2227,16 @@ async function openGrain() {
   showGrain();
   fitKnobs();
   const t = tracks[lastTrack];
-  toast(t.fwd ? `grain: ${NAMES[lastTrack]}` : "Record a sound first", 2500);
+  toast(grainBuf(t) ? `grain: ${NAMES[lastTrack]}` : "Record or add a sound first", 2500);
   try { await loadGrains(); } catch (err) { toast("This browser cannot play grains"); console.warn(err); return; }
-  grainSound(t, t.on.nazaj ? t.rev : t.fwd);
+  grainSound(t, grainBuf(t));
 }
 
 function closeGrain() {
   releaseGrain();
+  clearTimeout(grainRecTimer);
+  grainRecTimer = 0;
+  if (micRec?.grain) cancelMicRecording();
   grainEl.inert = true;
   grainEl.classList.remove("open");
   appEl.classList.remove("graining");
@@ -2223,6 +2245,37 @@ function closeGrain() {
 // Na iPadu isti gumb odpre okno; zapre ga puščica navzdol.
 grainBtn.addEventListener("click", openGrain);
 $("grainBack").addEventListener("click", closeGrain);
+
+// Rdeč gumb: en dotik posname zvok z mikrofonom v izbran lik, dva hitra dotika začneta snemati skladbo.
+// Med snemanjem (zvoka ali skladbe) ga en dotik ustavi.
+let grainRecTimer = 0;
+grainRecBtn.addEventListener("click", () => {
+  if (micRec) { stopMicRecording(); return; }
+  if (mixRec) { toggleMix(); return; }
+  if (micBusy) return;
+  if (grainRecTimer) {
+    clearTimeout(grainRecTimer);
+    grainRecTimer = 0;
+    toggleMix();
+    toast("Recording the song – tap to stop", 3000);
+    return;
+  }
+  grainRecTimer = setTimeout(() => {     // počaka, ali pride še drugi dotik
+    grainRecTimer = 0;
+    if (isIpad()) stopPreview();
+    startMicRecording(lastTrack, true);
+  }, DOUBLE_TAP_MS);
+});
+
+// Telefon: okno zvoka (kick, synth …); po OK se vrne v okno grain.
+$("grainAdd").addEventListener("click", () => {
+  if (micBusy) return;
+  clearTimeout(grainRecTimer);
+  grainRecTimer = 0;
+  cancelMicRecording();
+  releaseGrain();
+  openEditor(lastTrack);
+});
 
 for (const k in grainKnobEls) {
   const el = grainKnobEls[k];
@@ -2237,12 +2290,12 @@ for (const k in grainKnobEls) {
 
 function moveGrain(e) {
   const t = tracks[grainFinger.r], g = t.grain, box = grainPad.getBoundingClientRect();
-  const edge = (grainDot.offsetWidth / 2) * (box.width / grainPad.offsetWidth);
+  const edge = GRAIN_INSET * (box.width / grainPad.offsetWidth);
   const part = (v, from, size) => Math.min(1, Math.max(0, (v - from - edge) / (size - 2 * edge)));
   g.at = part(e.clientX, box.left, box.width);
   g.pitch = Math.round((1 - 2 * part(e.clientY, box.top, box.height)) * GRAIN_PITCH);   // poltoni: vedno ubrano
-  moveGrainDot(g);
-  grainSound(t, t.on.nazaj ? t.rev : t.fwd, (key) => {
+  drawGrainWave(t);
+  grainSound(t, grainBuf(t), (key) => {
     if (grainFinger?.r !== t.r) return;
     t.grainNode.port.postMessage({ type: "finger", key, at: g.at, pitch: semitones(t, MIDI_ROOT) + g.pitch });
   });
@@ -2258,7 +2311,7 @@ let grainTap = 0;
 grainPad.addEventListener("pointerdown", (e) => {
   if (grainFinger || e.button > 0) return;
   const t = tracks[lastTrack], now = performance.now();
-  if (!t.fwd) { toast("Record a sound first"); return; }
+  if (!grainBuf(t)) { toast("Record or add a sound first"); return; }
   if (!t.grainNode) return;
   const double = now - grainTap < DOUBLE_TAP_MS;
   grainTap = double ? 0 : now;
@@ -2334,7 +2387,10 @@ function tickTimers() {
   rafOn = true;
   const loop = () => {
     const now = performance.now();
-    if (micRec) recTimer.textContent = editTimer.textContent = fmt(Math.min(now - micRec.t0, MAX_REC_SEC * 1000));
+    if (micRec) {
+      recTimer.textContent = editTimer.textContent = fmt(Math.min(now - micRec.t0, MAX_REC_SEC * 1000));
+      if (micRec.grain) $("grainTimer").textContent = recTimer.textContent;
+    }
     if (mixRec) mixTimers.forEach((el) => { el.textContent = fmt(now - mixRec.t0); });
     if (micRec || mixRec) requestAnimationFrame(loop);
     else rafOn = false;

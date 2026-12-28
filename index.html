@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=30">
+  <link rel="stylesheet" href="style.css?v=31">
 
   <!-- Tone.js: zvočni pogon (vzorčevalnik, ovojnica, filtri, efekti, takt) -->
   <script src="https://unpkg.com/tone@15.1.22/build/Tone.js"></script>
@@ -225,10 +225,13 @@
       <p class="label g-label" style="left:122.5px">DENSITY</p>
       <p class="label g-label" style="left:197.5px">SPRAY</p>
       <p class="label g-label" style="left:272.5px">SCATTER</p>
-      <div id="grainPad" role="img" aria-label="Move a finger: left and right through the sound, up and down for pitch"><canvas></canvas><span id="grainDot"></span></div>
+      <div id="grainPad" role="img" aria-label="Move a finger: left and right through the sound, up and down for pitch"><canvas></canvas></div>
       <button class="dj-btn" id="grainBack" aria-label="Back"><svg viewBox="0 0 35 35" width="35" height="35" aria-hidden="true"><path d="M28 18H7.5M13.5 11.5L7 18L13.5 24.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <button id="grainRec" aria-label="Record everything to WAV"><span class="dot"></span></button>
+      <button id="grainRec" aria-label="Tap: record a sound. Double-tap: record everything to WAV"><span class="dot"></span></button>
       <p class="label" id="grainTimer">00:00:00</p>
+      <!-- samo telefon: na iPadu so zvoki vidni nad oknom -->
+      <button class="phone-only" id="grainAdd" aria-label="Add sound"></button>
+      <p class="label phone-only" id="grainAddLabel">add sound</p>
     </div>
 
     <!-- Okno zvoka (Figma "pop up_sound"): posnemi ali izberi sampel, izreži in nastavi izzven -->
@@ -275,6 +278,6 @@
     </div>
   </main>
 
-  <script type="module" src="app.js?v=34"></script>
+  <script type="module" src="app.js?v=35"></script>
 </body>
 </html>
