@@ -10,6 +10,7 @@
 // MIDI: Web MIDI API brskalnika.
 
 import WaveSurfer from "https://unpkg.com/wavesurfer.js@7.12.12/dist/wavesurfer.esm.js";
+import { shiftPitch, grainLevels } from "./pitch.js?v=1";
 
 const Tone = window.Tone;
 
@@ -101,6 +102,15 @@ const KNOBS = {
   filter:   { def: 0 },                // -1 lowpass … 0 brez … +1 highpass
   feedback: { def: 0 },                // 0 … 1
 };
+// Zrna: vsak lik ima svoje nastavitve. Meje so enake kot v grain-worklet.js.
+const GRAIN_KNOBS = {
+  size:    { el: "gSize",    def: 0.7, text: (v) => `size ${Math.round(10 * Math.pow(20, v))} ms` },
+  density: { el: "gDensity", def: 0.6, text: (v) => `density ${Math.round(2 * Math.pow(60, v))} grains/s` },
+  spray:   { el: "gSpray",   def: 0.1, text: (v) => `spray ±${Math.round(1000 * v * v)} ms` },
+  scatter: { el: "gScatter", def: 0,   text: (v) => `scatter ${Math.round(100 * v)} %` },
+};
+const GRAIN_PITCH = 12;                 // gor / dol po polju: ± poltonov
+const MAX_GRAINS = /Android/i.test(navigator.userAgent) ? 16 : 32;   // največ hkratnih zrn na lik
 const expTime = (v, k) => k.min * Math.pow(k.max / k.min, v);
 
 // Efekti: koliko "wet" ob vklopu (nazaj ni efekt v verigi, ampak obrnjen posnetek)
@@ -304,6 +314,7 @@ function defaults() {
     octave: 0,
     volume: FADER_UNITY,
     on: {},                              // vklopljeni efekti
+    grain: { on: false, at: 0.5, pitch: 0, knobs: Object.fromEntries(Object.entries(GRAIN_KNOBS).map(([k, v]) => [k, v.def])) },
     nextRandom: null,                    // takt naslednje naključne spremembe (null = R izklopljen)
   };
 }
@@ -331,8 +342,44 @@ function rate(t, note) {
 }
 
 // Zrnca samo, ko se višina res spremeni; originalna višina in bobni igrajo posnetek nedotaknjen.
+const keepsLength = (t) => PITCH_MODE === "grain" && !t.drum;
 const usesGrain = (t, note) => PITCH_MODE === "grain" && !t.drum && semitones(t, note) !== 0;
 const soundLength = (t, buf, note = MIDI_ROOT) => (usesGrain(t, note) ? buf.duration : buf.duration / rate(t, note));
+
+// Zvok v drugi višini se v ozadju preračuna v polni kakovosti (pitch.js) in shrani; vsak naslednji udarec ga le predvaja.
+// Dokler ni pripravljen, igra hitra različica (zrnca), zato zvok nikoli ne zamuja.
+const SHIFT_KEEP_SEC = 60;               // toliko sekund preračunanih zvokov hrani za posamezen posnetek
+const shiftedBufs = new WeakMap();       // posnetek → Map(ključ → { buf })
+const shiftJobs = new Map();
+let shiftWorker = null, shiftId = 0;
+try {
+  shiftWorker = new Worker("pitch.js?v=1", { type: "module" });
+  shiftWorker.onmessage = ({ data: { id, data } }) => { shiftJobs.get(id)?.(data); shiftJobs.delete(id); };
+  shiftWorker.onerror = () => { shiftWorker = null; shiftJobs.clear(); };   // star brskalnik: ostanejo zrnca
+} catch {}
+
+function shiftedSound(t, buf, note, ready) {
+  const st = semitones(t, note), keep = keepsLength(t), key = `${st}${keep}`;
+  let all = shiftedBufs.get(buf);
+  if (!all) shiftedBufs.set(buf, (all = new Map()));
+  let job = all.get(key);
+  if (!job && shiftWorker) {
+    job = { buf: null, waiting: [] };
+    const id = ++shiftId, sr = buf.sampleRate;
+    shiftJobs.set(id, (data) => {
+      const out = Tone.getContext().createBuffer(1, data.length, sr);
+      out.copyToChannel(data, 0);
+      job.buf = new Tone.ToneAudioBuffer(out);
+      job.waiting.splice(0).forEach((fn) => fn(job.buf));
+    });
+    shiftWorker.postMessage({ id, x: buf.getChannelData(0), sr, semitones: st, keep });
+    const most = Math.max(6, Math.floor(SHIFT_KEEP_SEC / buf.duration));
+    if (all.size >= most) all.delete(all.keys().next().value);
+  } else if (job) all.delete(key);        // nazadnje uporabljen gre na konec vrste
+  if (job) all.set(key, job);
+  if (ready && job) { if (job.buf) ready(job.buf); else job.waiting.push(ready); }
+  return job?.buf ?? null;
+}
 
 // Prost glas iz bazena; če so vsi zasedeni, vzame najstarejšega (kot polifonija v Abletonu).
 function takeVoice(t, time) {
@@ -354,6 +401,7 @@ function takeVoice(t, time) {
 function trigger(t, time, { note = MIDI_ROOT, velocity = 1, duration, gain = [1, 1] } = {}) {
   const buf = t.on.nazaj ? t.rev : t.fwd;
   if (!buf) return null;
+  if (duration != null && t.grain?.on && grainHit(t, buf, time, { note, velocity, duration, gain })) return null;
   const v = takeVoice(t, time);
   const k = t.knobs;
   v.env.set({
@@ -363,8 +411,9 @@ function trigger(t, time, { note = MIDI_ROOT, velocity = 1, duration, gain = [1,
     release: expTime(k.release, KNOBS.release),
   });
   // "tape": hitrost predvajanja = višina. "grain": zrnca ohranijo dolžino, višina se spremeni posebej.
-  const grain = usesGrain(t, note);
-  const src = grain
+  const shifted = semitones(t, note) ? shiftedSound(t, buf, note) : null;
+  const grain = !shifted && usesGrain(t, note);
+  const src = shifted ? new Tone.ToneBufferSource({ url: shifted, fadeOut: 0.004 }) : grain
     ? new Tone.GrainPlayer({ url: buf, grainSize: 0.08, overlap: 0.04, detune: 100 * semitones(t, note) })
     : new Tone.ToneBufferSource({ url: buf, playbackRate: rate(t, note), fadeOut: 0.004 });
   src.connect(v.env);
@@ -379,8 +428,7 @@ function trigger(t, time, { note = MIDI_ROOT, velocity = 1, duration, gain = [1,
   if (duration && gain[1] !== gain[0]) v.out.gain.linearRampToValueAtTime(gain[1], time + duration);
   src.start(time);
   v.env.triggerAttack(time, velocity);
-  v.src = src;
-  v.note = note;
+  Object.assign(v, { src, note, buf, drum: t.drum, st: shifted ? semitones(t, note) : 0, end: 0 });
   v.start = time;
   if (duration != null) releaseVoice(v, time + duration);
   return v;
@@ -389,13 +437,52 @@ function trigger(t, time, { note = MIDI_ROOT, velocity = 1, duration, gain = [1,
 function releaseVoice(v, time) {
   if (!v.src) return;
   v.env.triggerRelease(time);
-  v.src.stop(time + v.env.toSeconds(v.env.release) + 0.02);
+  v.end = time + v.env.toSeconds(v.env.release) + 0.02;
+  v.src.stop(v.end);
+}
+
+// Ko se gumb pitch umiri, zvok, ki še zveni, mehko preide na preračunano višino na istem mestu – dolžina ostane prava.
+// Izbrano višino pripravi že pred naslednjim udarcem (tudi za tone melodije).
+function prepareShift(t) {
+  clearTimeout(t.shiftTimer);
+  t.shiftTimer = setTimeout(() => {
+    const buf = t.on.nazaj ? t.rev : t.fwd;
+    if (buf) new Set(t.notes ?? [0]).forEach((n) => { if (semitones(t, MIDI_ROOT + n)) shiftedSound(t, buf, MIDI_ROOT + n); });
+  }, 60);
+}
+
+const SETTLE_MS = 150, SWAP_SEC = 0.03;
+let settleTimer;
+function settlePitch(t) {
+  clearTimeout(settleTimer);
+  prepareShift(t);
+  settleTimer = setTimeout(() => t.voices.forEach((v) => {
+    const old = v.src;
+    if (!old || v.drum || PITCH_MODE !== "grain") return;
+    const st = semitones(t, v.note);
+    if (st === v.st && !(old instanceof Tone.GrainPlayer)) return;
+    const swap = (url) => {
+      if (v.src !== old || semitones(t, v.note) !== st) return;
+      const now = Math.max(Tone.immediate(), v.start), at = now - v.start;
+      if (at + SWAP_SEC >= url.duration || (v.end && now + SWAP_SEC >= v.end)) return;
+      const src = new Tone.ToneBufferSource({ url, fadeIn: SWAP_SEC, fadeOut: 0.004 }).connect(v.env);
+      src.onended = () => { setTimeout(() => src.dispose(), 50); if (v.src === src) v.src = null; };
+      src.start(now, at);
+      if (v.end) src.stop(v.end);
+      if (old instanceof Tone.ToneBufferSource) old.fadeOut = SWAP_SEC;
+      old.stop(now);
+      Object.assign(v, { src, st });
+    };
+    if (st) shiftedSound({ ...t, drum: false }, v.buf, v.note, swap);
+    else swap(v.buf);
+  }), SETTLE_MS);
 }
 
 function stopAll(t) {
   const now = Tone.immediate();
   t.voices.forEach((v) => { if (v.src) { v.env.triggerRelease(now); v.src.stop(now + 0.03); } });
   t.held.clear();
+  t.grainNode?.port.postMessage({ type: "stop" });
 }
 
 // Predogled (tap na lik, efekt, oktavo): cel posnetek z ovojnico.
@@ -522,11 +609,14 @@ function swapSound(t, time) {
   t.pending = null;
   if (t.cur) t.prev = t.cur;                   // za vrnitev z dolgim pritiskom
   Object.assign(t, soundOf(bufs), { cur: bufs });
+  prepareShift(t);
+  if (t.grain.on) grainSound(t, t.on.nazaj ? t.rev : t.fwd);
   Tone.getDraw().schedule(() => {
     shapeEls[t.r].classList.add("has-sound");
     shapeEls[t.r].classList.toggle("selected", selected === t.r);
     flash(shapeEls[t.r], "swap", 350);   // lik utripne v trenutku zamenjave
     refreshRows();
+    showGrain();
   }, time);
 }
 
@@ -609,8 +699,8 @@ const recTimer = $("recTimer"), editTimer = $("editTimer");
 const mixTimer = $("mixTimer");
 const bpmSlider = $("bpm");
 const bpmInput = $("bpmInput");
-const mixBtns = [$("mixRec"), $("djRec")];   // isto snemanje iz glavnega in DJ okna
-const mixTimers = [mixTimer, $("djTimer")];
+const mixBtns = [$("mixRec"), $("djRec"), $("grainRec")];   // isto snemanje iz glavnega, DJ in grain okna
+const mixTimers = [mixTimer, $("djTimer"), $("grainTimer")];
 const toastEl = $("toast");
 const knobEls = Object.fromEntries(Object.keys(KNOBS).map((k) => [k, $(k)]));
 const fxEls = [...document.querySelectorAll(".fx")];
@@ -1049,6 +1139,7 @@ function select(r) {
   bpmInput.value = bpm;
   showDiv();
   fxEls.forEach((el) => el.classList.toggle("on", !!t.on[el.dataset.fx]));
+  showGrain();
 }
 
 // ================= Vrtljivi gumbi =================
@@ -1058,8 +1149,9 @@ function applyKnob(t, k) {
     t.voices.forEach((x) => {
       if (!x.src) return;
       if (x.src instanceof Tone.GrainPlayer) x.src.detune = 100 * semitones(t, x.note);
-      else x.src.playbackRate.rampTo(rate(t, x.note), 0.02);
+      else x.src.playbackRate.rampTo(Math.pow(2, (semitones(t, x.note) - x.st) / 12), 0.02);
     });
+    settlePitch(t);
   } else if (k === "filter") {
     // levo: lowpass 20 kHz → 150 Hz, desno: highpass 20 Hz → 3 kHz, sredina: brez filtra
     t.lp.frequency.rampTo(v < 0 ? 150 * Math.pow(20000 / 150, 1 + v) : 20000, 0.03);
@@ -1150,6 +1242,7 @@ document.querySelectorAll(".oct").forEach((b) => {
     const o = Math.max(-OCTAVES, Math.min(OCTAVES, t.octave + +b.dataset.dir));
     if (o === t.octave) { toast(o > 0 ? "Highest octave (C7)" : "Lowest octave (C1)"); return; }
     t.octave = o;
+    prepareShift(t);
     if (t.fwd) { select(r); preview(t); toast(`${NAMES[r]}: C${4 + o}`); }
     else toast(`${NAMES[r]}: C${4 + o} – record a sound first`);
   });
@@ -1172,6 +1265,7 @@ fxEls.forEach((el) => {
     t.on[name] = !t.on[name];
     el.classList.toggle("on", t.on[name]);
     applyEffect(t, name);
+    if (name === "nazaj") showGrain();
     if (selected in decks) { if (name === "nazaj") fillDeck(selected, true); }
     else preview(t);                     // takoj zaslišiš, kako zveni
   });
@@ -1792,63 +1886,9 @@ function syncDecks(now, time) {
   }
 }
 
-// Hitrejše (k > 1) ali počasnejše branje: višji zvok je krajši, nižji daljši. Pri višanju povpreči
-// preskočene vzorce, da visoki toni ne zapiskajo.
-function resample(x, k) {
-  const out = new Float32Array(Math.max(1, Math.floor(x.length / k)));
-  const wide = Math.max(1, Math.round(k));
-  for (let i = 0; i < out.length; i++) {
-    const p = i * k, j = Math.floor(p), f = p - j;
-    let sum = 0;
-    for (let w = 0; w < wide; w++) {
-      const a = x[j + w] || 0;
-      sum += a + ((x[j + w + 1] || 0) - a) * f;
-    }
-    out[i] = sum / wide;
-  }
-  return out;
-}
-
-// Raztegne zvok na želeno dolžino, višina ostane (WSOLA): kosi po 30–80 ms se prekrivajo, vsak naslednji se
-// začne tam, kjer se val najbolje ujema s prejšnjim – zato ton ne utripa.
-function stretch(x, len, sr) {
-  const hop = Math.round(sr * 0.04 * Math.min(1, Math.max(0.35, x.length / len))), size = hop * 2, reach = Math.round(sr * 0.012);
-  const out = new Float32Array(len);
-  const at = (i) => x[i] || 0;
-  let from = 0;
-  for (let o = 0; o < len; o += hop) {
-    if (o) {
-      const want = from + hop, near = Math.round((o * x.length) / len);
-      const score = (c) => {
-        let sum = 0, power = 1e-9;
-        for (let i = 0; i < hop; i += 8) { const v = at(c + i); sum += at(want + i) * v; power += v * v; }
-        return sum / Math.sqrt(power);
-      };
-      const search = (lo, hi, step) => {
-        let best = lo, top = -Infinity;
-        for (let c = lo; c <= hi; c += step) { const v = score(c); if (v > top) { top = v; best = c; } }
-        return best;
-      };
-      const rough = search(near - reach, near + reach, 6);
-      from = search(rough - 5, rough + 5, 1);
-    }
-    for (let i = 0; i < size && o + i < len; i++) {
-      const w = o === 0 && i < hop ? 1 : 0.5 - 0.5 * Math.cos((Math.PI * i) / hop);
-      out[o + i] += at(from + i) * w;
-    }
-  }
-  // enaka glasnost kot prej, vrh nikoli nad REC.peak
-  const power = (a) => a.reduce((sum, v) => sum + v * v, 0) / a.length;
-  const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-9);
-  const gain = Math.min(Math.sqrt(power(x) / (power(out) + 1e-12)), REC.peak / peak);
-  return out.map((v) => v * gain);
-}
-
 // Oktava plošče deluje kot pri likih: bobni so višji in krajši, drugi zvoki ohranijo dolžino in s tem takt.
 function shiftOctave(x, sr, octave, drum) {
-  if (!octave) return x;
-  const y = resample(x, Math.pow(2, octave));
-  return drum || PITCH_MODE === "tape" ? y : stretch(y, x.length, sr);
+  return shiftPitch(x, sr, 12 * octave, !drum && PITCH_MODE === "grain");
 }
 
 function deckOctave(id, dir) {
@@ -2064,11 +2104,190 @@ for (const id in decks) {
   $("cue" + id).addEventListener("pointerdown", () => cueDeck(id));
 }
 
+// ================= Okno grain: zvok, razbit na zrna =================
+// Figma, okvira 117:2 (telefon) in 117:89 (iPad). Prst na polju: levo–desno = mesto v zvoku, gor–dol = višina.
+// Dotik zrna vklopi: dokler prst drži, zvok lebdi na izbranem mestu, potem lik igra zrna od tam v ritmu.
+// Dvojni dotik zrna izklopi in lik igra spet cel zvok.
+const grainEl = $("grain"), grainPad = $("grainPad"), grainDot = $("grainDot"), grainBtn = $("grainOpen");
+const grainKnobEls = Object.fromEntries(Object.entries(GRAIN_KNOBS).map(([k, v]) => [k, $(v.el)]));
+const grainData = new WeakMap();         // posnetek → { key, levels }
+let grainReady = null, grainKey = 0, grainFinger = null;
+
+function loadGrains() {
+  grainReady ??= Tone.getContext().rawContext.audioWorklet.addModule("grain-worklet.js?v=1").then(() => tracks.forEach((t) => {
+    t.grainNode = Tone.getContext().createAudioWorkletNode("grains", {
+      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { maxGrains: MAX_GRAINS },
+    });
+    t.grainKeys = new Set();             // zvoki, ki jih ima vozlišče že naložene
+    Tone.connect(t.grainNode, t.input);
+    sendGrainKnobs(t);
+  }));
+  return grainReady;
+}
+
+function sendGrainKnobs(t) { t.grainNode?.port.postMessage({ type: "knobs", knobs: t.grain.knobs }); }
+
+// Vrne ključ zvoka, če je vozlišče nanj pripravljeno; sicer ga začne pripravljati v ozadju.
+function grainSound({ r }, buf, ready) {
+  const t = tracks[r];
+  if (!buf || !t?.grainNode) return null;
+  let d = grainData.get(buf);
+  const send = () => {
+    if (!t.grainKeys.has(d.key)) {
+      t.grainNode.port.postMessage({ type: "load", key: d.key, levels: d.levels, sr: buf.sampleRate });
+      t.grainKeys.add(d.key);
+      if (t.grainKeys.size > 4) t.grainKeys.delete(t.grainKeys.values().next().value);   // enako kot MAX_SOUNDS
+    }
+    ready?.(d.key);
+  };
+  if (d?.levels) { send(); return d.key; }
+  if (!d) {
+    grainData.set(buf, (d = { key: ++grainKey, levels: null, waiting: [] }));
+    const done = (levels) => { d.levels = levels; d.waiting.splice(0).forEach((fn) => fn()); };
+    if (shiftWorker) {
+      const id = ++shiftId;
+      shiftJobs.set(id, done);
+      shiftWorker.postMessage({ id, x: buf.getChannelData(0), levels: true });
+    } else setTimeout(() => done(grainLevels(buf.getChannelData(0).slice())));
+  }
+  d.waiting.push(send);
+  return null;
+}
+
+// Udarec v ritmu kot oblak zrn. false = zrna še niso pripravljena, zaigra navaden zvok.
+function grainHit(t, buf, time, { note, velocity, duration, gain }) {
+  if (grainFinger?.r === t.r) return true;   // pod prstom zvok že teče
+  const key = grainSound(t, buf);
+  if (!key) return false;
+  const k = t.knobs;
+  t.grainNode.port.postMessage({
+    type: "hit", key, time, at: t.grain.at, dur: duration, pitch: semitones(t, note) + t.grain.pitch,
+    gain: velocity * (gain[0] + gain[1]) / 2,
+    a: expTime(k.attack, KNOBS.attack), d: expTime(k.decay, KNOBS.decay), s: k.sustain, r: expTime(k.release, KNOBS.release),
+  });
+  return true;
+}
+
+function showGrain() {
+  const t = tracks[lastTrack], g = t.grain;
+  grainBtn.classList.toggle("on", !(selected in decks) && g.on);
+  grainEl.classList.toggle("on", g.on);
+  if (!appEl.classList.contains("graining")) return;
+  for (const k in grainKnobEls) grainKnobEls[k].setValue(g.knobs[k], false);
+  moveGrainDot(g);
+  drawGrainWave(t.on.nazaj ? t.rev : t.fwd);
+}
+
+function moveGrainDot(g) {
+  const w = grainPad.clientWidth - grainDot.offsetWidth, h = grainPad.clientHeight - grainDot.offsetHeight;
+  grainDot.style.transform = `translate(${g.at * w}px, ${(0.5 - g.pitch / GRAIN_PITCH / 2) * h}px)`;
+}
+
+function drawGrainWave(buf) {
+  const c = grainPad.querySelector("canvas"), g = c.getContext("2d");
+  const inset = grainDot.offsetWidth / 2, w = grainPad.clientWidth, h = grainPad.clientHeight;
+  Object.assign(c, { width: w * 2, height: h * 2 });
+  g.scale(2, 2);
+  if (!buf) return;
+  const x = buf.getChannelData(0), bars = Math.floor((w - 2 * inset) / 4), n = x.length / bars;
+  const tops = Array.from({ length: bars }, (_, b) => {
+    let top = 0;
+    for (let i = Math.floor(b * n); i < (b + 1) * n && i < x.length; i++) top = Math.max(top, Math.abs(x[i]));
+    return top;
+  });
+  const most = Math.max(...tops, 1e-6);
+  tops.forEach((v, b) => { const s = Math.max(2, (v / most) * h * 0.8); g.fillRect(inset + b * 4 + 1, (h - s) / 2, 2, s); });
+}
+
+async function openGrain() {
+  if (appEl.classList.contains("graining")) return;
+  if (!isIpad() || selected in decks) select(lastTrack);   // zrna delujejo na like
+  grainEl.inert = false;
+  grainEl.classList.add("open");
+  appEl.classList.add("graining");
+  showGrain();
+  fitKnobs();
+  const t = tracks[lastTrack];
+  toast(t.fwd ? `grain: ${NAMES[lastTrack]}` : "Record a sound first", 2500);
+  try { await loadGrains(); } catch (err) { toast("This browser cannot play grains"); console.warn(err); return; }
+  grainSound(t, t.on.nazaj ? t.rev : t.fwd);
+}
+
+function closeGrain() {
+  releaseGrain();
+  grainEl.inert = true;
+  grainEl.classList.remove("open");
+  appEl.classList.remove("graining");
+}
+
+// Na iPadu isti gumb odpre okno; zapre ga puščica navzdol.
+grainBtn.addEventListener("click", openGrain);
+$("grainBack").addEventListener("click", closeGrain);
+
+for (const k in grainKnobEls) {
+  const el = grainKnobEls[k];
+  el.addEventListener("input", (e) => {
+    const t = tracks[lastTrack];
+    t.grain.knobs[k] = +e.target.value;
+    sendGrainKnobs(t);
+    toast(GRAIN_KNOBS[k].text(t.grain.knobs[k]), 1200);
+  });
+  onDoubleTap(el, () => el.setValue(GRAIN_KNOBS[k].def, true));
+}
+
+function moveGrain(e) {
+  const t = tracks[grainFinger.r], g = t.grain, box = grainPad.getBoundingClientRect();
+  const edge = (grainDot.offsetWidth / 2) * (box.width / grainPad.offsetWidth);
+  const part = (v, from, size) => Math.min(1, Math.max(0, (v - from - edge) / (size - 2 * edge)));
+  g.at = part(e.clientX, box.left, box.width);
+  g.pitch = Math.round((1 - 2 * part(e.clientY, box.top, box.height)) * GRAIN_PITCH);   // poltoni: vedno ubrano
+  moveGrainDot(g);
+  grainSound(t, t.on.nazaj ? t.rev : t.fwd, (key) => {
+    if (grainFinger?.r !== t.r) return;
+    t.grainNode.port.postMessage({ type: "finger", key, at: g.at, pitch: semitones(t, MIDI_ROOT) + g.pitch });
+  });
+}
+
+function releaseGrain() {
+  if (!grainFinger) return;
+  tracks[grainFinger.r].grainNode?.port.postMessage({ type: "release" });
+  grainFinger = null;
+}
+
+let grainTap = 0;
+grainPad.addEventListener("pointerdown", (e) => {
+  if (grainFinger || e.button > 0) return;
+  const t = tracks[lastTrack], now = performance.now();
+  if (!t.fwd) { toast("Record a sound first"); return; }
+  if (!t.grainNode) return;
+  const double = now - grainTap < DOUBLE_TAP_MS;
+  grainTap = double ? 0 : now;
+  if (double) {
+    t.grain.on = false;
+    t.grainNode.port.postMessage({ type: "stop" });
+    showGrain();
+    toast(`grain ${NAMES[t.r]}: off`);
+    return;
+  }
+  if (stopped) openGate();               // zrna pod prstom igrajo tudi brez ritma
+  if (!t.grain.on) toast(`grain ${NAMES[t.r]}: on – double-tap to turn off`, 3000);
+  t.grain.on = true;
+  grainFinger = { id: e.pointerId, r: t.r };
+  grainPad.setPointerCapture(e.pointerId);
+  moveGrain(e);
+  grainBtn.classList.add("on");
+  grainEl.classList.add("on");
+});
+grainPad.addEventListener("pointermove", (e) => { if (e.pointerId === grainFinger?.id) moveGrain(e); });
+["pointerup", "pointercancel", "lostpointercapture"].forEach((ev) =>
+  grainPad.addEventListener(ev, (e) => { if (e.pointerId === grainFinger?.id) releaseGrain(); }));
+
 // ================= Reset =================
 // Pobriše posnetke in vrne vse nastavitve vseh treh zvokov na začetek; prekine snemanje.
 $("reset").addEventListener("click", () => {
   resetGen++;
   closeEditor();
+  releaseGrain();
   clearDecks();
   resetSamples();
   closeMic();
@@ -2090,6 +2309,7 @@ $("reset").addEventListener("click", () => {
     t.fader.gain.rampTo(faderGain(FADER_UNITY), 0.03);
     for (const k in KNOBS) applyKnob(t, k);
     EFFECTS.forEach((name) => applyEffect(t, name));
+    sendGrainKnobs(t);
     updateTiming(t);
     shapeEls[r].classList.remove("recording", "has-sound", "selected");
     movePlayhead(t, 0);
@@ -2126,11 +2346,12 @@ function tickTimers() {
 // Dizajn povečamo, kolikor dopušča zaslon, in ga sredinimo. Drsniki in gumbi merijo pot prsta
 // v zaslonskih pikah, zato jim občutljivost zmanjšamo za isti faktor – ročaj ostane pod prstom.
 // Ležeč iPad (ali širok zaslon računalnika) dobi postavitev z vsem na eni strani.
-const draggables = [bpmSlider, xfadeEl, xfadeVEl, ...Object.values(deckVolEls), ...Object.values(knobEls), ...tracks.map((t) => t.els.vol)];
+const draggables = [bpmSlider, xfadeEl, xfadeVEl, ...Object.values(deckVolEls), ...Object.values(knobEls), ...Object.values(grainKnobEls), ...tracks.map((t) => t.els.vol)];
 function useLayout(ipad) {
   if (isIpad() === ipad) return;
   closeEditor();
   closeDj();
+  closeGrain();
   appEl.classList.remove("editing", "dj");
   appEl.classList.toggle("ipad", ipad);
   const l = ipad ? LAYOUTS.ipad : LAYOUTS.phone;
@@ -2149,10 +2370,15 @@ function fitToScreen() {
   useLayout(w > h && Math.min(w, h) >= IPAD_MIN_SIDE);
   const s = Math.max(0.4, Math.min(w / DESIGN.w, h / DESIGN.h));
   appEl.style.transform = `scale(${s})`;
-  // gumbi merijo pot prsta v zaslonskih pikah: občutljivost glede na dejansko velikost na zaslonu
+  scale = s;
+  fitKnobs();
+}
+// Gumbi merijo pot prsta v zaslonskih pikah: občutljivost glede na dejansko velikost na zaslonu.
+let scale = 1;
+function fitKnobs() {
   draggables.forEach((el) => {
     const shown = el.getBoundingClientRect().width;
-    el.sensitivity = shown && el.offsetWidth ? el.offsetWidth / shown : 1 / s;
+    el.sensitivity = shown && el.offsetWidth ? el.offsetWidth / shown : 1 / scale;
   });
 }
 fitToScreen();

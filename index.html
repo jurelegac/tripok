@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=29">
+  <link rel="stylesheet" href="style.css?v=30">
 
   <!-- Tone.js: zvočni pogon (vzorčevalnik, ovojnica, filtri, efekti, takt) -->
   <script src="https://unpkg.com/tone@15.1.22/build/Tone.js"></script>
@@ -154,6 +154,10 @@
       <button class="pick" data-deck="B" style="left:31.5px" aria-label="Deck B"></button>
     </div>
 
+    <!-- Vhod v okno grain (zeleni gumb) -->
+    <button id="grainOpen" aria-label="Open the grain window"></button>
+    <p class="label" id="grainLabel">grain</p>
+
     <!-- Efekti izbranega zvoka -->
     <button class="fx" data-fx="odmev"   style="left:183px;top:687px" aria-label="Effect echo"></button>
     <button class="fx" data-fx="dvorana" style="left:227px;top:687px" aria-label="Effect hall"></button>
@@ -211,6 +215,22 @@
       <p class="label dj-label cue-label" id="cueLabelB" style="left:250px">cue</p>
     </div>
 
+    <!-- Okno grain (Figma "grain", 117:2; na iPadu se zapelje od spodaj, 117:398) -->
+    <div id="grain" role="dialog" aria-label="Grain window" inert>
+      <webaudio-knob id="gSize"    class="knob" style="left:14px"  min="0" max="1" step="0.01" value="0.7" diameter="67" sprites="0" src="img/grain-knob.svg" tooltip="" aria-label="Size"></webaudio-knob>
+      <webaudio-knob id="gDensity" class="knob" style="left:89px"  min="0" max="1" step="0.01" value="0.6" diameter="67" sprites="0" src="img/grain-knob.svg" tooltip="" aria-label="Density"></webaudio-knob>
+      <webaudio-knob id="gSpray"   class="knob" style="left:164px" min="0" max="1" step="0.01" value="0.1" diameter="67" sprites="0" src="img/grain-knob.svg" tooltip="" aria-label="Spray"></webaudio-knob>
+      <webaudio-knob id="gScatter" class="knob" style="left:239px" min="0" max="1" step="0.01" value="0" diameter="67" sprites="0" src="img/grain-knob.svg" tooltip="" aria-label="Scatter"></webaudio-knob>
+      <p class="label g-label" style="left:47.5px">SIZE</p>
+      <p class="label g-label" style="left:122.5px">DENSITY</p>
+      <p class="label g-label" style="left:197.5px">SPRAY</p>
+      <p class="label g-label" style="left:272.5px">SCATTER</p>
+      <div id="grainPad" role="img" aria-label="Move a finger: left and right through the sound, up and down for pitch"><canvas></canvas><span id="grainDot"></span></div>
+      <button class="dj-btn" id="grainBack" aria-label="Back"><svg viewBox="0 0 35 35" width="35" height="35" aria-hidden="true"><path d="M28 18H7.5M13.5 11.5L7 18L13.5 24.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="grainRec" aria-label="Record everything to WAV"><span class="dot"></span></button>
+      <p class="label" id="grainTimer">00:00:00</p>
+    </div>
+
     <!-- Okno zvoka (Figma "pop up_sound"): posnemi ali izberi sampel, izreži in nastavi izzven -->
     <div id="editBack" hidden>
       <div id="editor" role="dialog" aria-label="Sound window">
@@ -255,6 +275,6 @@
     </div>
   </main>
 
-  <script type="module" src="app.js?v=33"></script>
+  <script type="module" src="app.js?v=34"></script>
 </body>
 </html>
