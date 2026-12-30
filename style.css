@@ -529,6 +529,20 @@ html:has(.editing, .dj), body:has(.editing, .dj), #app:is(.editing, .dj) { backg
 .sample:active { transform: scale(.95); }
 .sample.on { box-shadow: 0 0 0 2.5px var(--bg); }   /* izbran sampel */
 
+/* okence s šestimi različicami zvoka (Figma "primer izbire zvoka", 130 × 234), na sredini zaslona */
+#pickBack { position: absolute; inset: 0; z-index: 58; background: rgba(0, 0, 0, 0.25); }
+#pickBack[hidden] { display: none; }
+html:has(#pickBack:not([hidden])), html:has(#pickBack:not([hidden])) body { background: #bfbfbf; }   /* enako zatemnjen rob ob aplikaciji */
+html:has(.ipad #pickBack:not([hidden])), html:has(.ipad #pickBack:not([hidden])) body { background: #b600bf; }
+#pick { position: absolute; left: 50%; top: 50%; width: 130px; height: 234px; margin: -117px 0 0 -65px; background: var(--bg); }
+.pick-num, .pick-small { position: absolute; padding: 0; border: 0; border-radius: 50%; background: var(--grey); color: #000; }
+.pick-num { width: 50px; height: 50px; font: 700 40px/50px "Inter", system-ui, sans-serif; }
+.pick-num.on { box-shadow: 0 0 0 2.5px #000; }   /* izbrana številka */
+.pick-small { top: 190px; width: 33px; height: 33px; font: 700 8px/33px "Inter", system-ui, sans-serif; }
+.pick-small::before { content: ""; position: absolute; inset: -4px -14px -10px; }   /* večja površina za prst */
+#pickOk { font-size: 12px; }
+.pick-num:active, .pick-small:active { transform: scale(.95); }
+
 /* smešni zvoki: črta, napis in šest manjših gumbov (Figma "Quirky samples") */
 .sample.quirky { width: 40px; height: 40px; }
 .sample.quirky::before { content: ""; position: absolute; inset: -8px; }   /* večja površina za prst */

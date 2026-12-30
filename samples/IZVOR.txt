@@ -12,3 +12,22 @@ horn.wav, rain.wav, laugh.wav, fart.wav, thunder.wav, phone.wav
   fart:    https://bigsoundbank.com/flatulence-4-s1031.html
   thunder: https://bigsoundbank.com/thunder-4-s3115.html
   phone:   https://bigsoundbank.com/dial-phone-s0001.html
+
+RAZLIČICE 2–6 V OKENCU ZA IZBIRO ZVOKA (1 = zvok zgoraj)
+Vse so v javni lasti (Public Domain ali CC0). Izrezane, v mono in izenačene za to aplikacijo.
+
+  Sampled – https://github.com/oramics/sampled (mape DM, označeno kot Public Domain)
+    kick-2     LM-2 kick-alt            kick-3   CR-78 kick-accent     kick-4   MRK-2 kick          kick-5   TR-505 kick
+    snare-2    CR-78 snare-accent       snare-3  MRK-2 snare           snare-4  TR-505 snare        snare-5  LM-2 clap
+    hihat-2    CR-78 hihat-metal        hihat-3  MRK-2 hihat-closed    hihat-4  TR-505 hihat-closed hihat-5  LM-2 hihat-open
+
+  VCSL – https://github.com/sgossner/VCSL (CC0 1.0)
+    kick-6     Cajon (hit1 fff)         snare-6  Snare Drum, Rope Tension (hi)   hihat-6  Hi-Hat Cymbal (HitC v4)
+    melody-2   Glockenspiel C5          melody-3 Balafon C5
+
+  FreePats – https://freepats.zenvoid.org, https://github.com/freepats (CC0 1.0)
+    bass-2     lately-bass C2           bass-3   synth-bass-1 C2       bass-4   synth-bass-2 C2
+    bass-5     electric-bass-YR finger C                               bass-6   synth-bass-lead C2
+    synth-2    synth-square C4          synth-3  synth-brass-1 C4      synth-4  synth-calliope C4
+    synth-5    synth-strings-1 C4       synth-6  synth-crystal C4
+    melody-4   ukulele1 C#5             melody-5 ocarina1 D5           melody-6 hang-D-minor C5   (uglašeni na C5)

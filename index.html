@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=31">
+  <link rel="stylesheet" href="style.css?v=32">
 
   <!-- Tone.js: zvočni pogon (vzorčevalnik, ovojnica, filtri, efekti, takt) -->
   <script src="https://unpkg.com/tone@15.1.22/build/Tone.js"></script>
@@ -276,8 +276,22 @@
         <button id="cutOk" aria-label="Confirm">OK</button>
       </div>
     </div>
+
+    <!-- Okence s šestimi različicami zvoka (Figma "primer izbire zvoka") -->
+    <div id="pickBack" hidden>
+      <div id="pick" role="dialog" aria-modal="true">
+        <button class="pick-num" data-n="1" style="left:8px;top:8px">1</button>
+        <button class="pick-num" data-n="2" style="left:72px;top:8px">2</button>
+        <button class="pick-num" data-n="3" style="left:8px;top:68px">3</button>
+        <button class="pick-num" data-n="4" style="left:72px;top:68px">4</button>
+        <button class="pick-num" data-n="5" style="left:8px;top:128px">5</button>
+        <button class="pick-num" data-n="6" style="left:72px;top:128px">6</button>
+        <button class="pick-small" id="pickOk" style="left:17px" aria-label="OK, use this sound">OK</button>
+        <button class="pick-small" id="pickBrowse" style="left:81px" aria-label="Browse: choose mp3 or wav from this device">Browse</button>
+      </div>
+    </div>
   </main>
 
-  <script type="module" src="app.js?v=35"></script>
+  <script type="module" src="app.js?v=36"></script>
 </body>
 </html>

@@ -67,6 +67,9 @@ const SAMPLES = {
   thunder: { url: "samples/thunder.wav" },
   phone:   { url: "samples/phone.wav" },
 };
+// Osnovnih šest ima v okencu po šest različic: 1 = zvok zgoraj, 2–6 = samples/<ime>-<številka>.wav.
+const VARIANTS = 6;
+const variantUrl = (name, n) => (n === 1 ? SAMPLES[name].url : `samples/${name}-${n}.wav`);
 // Lastne datoteke (lupe): najdaljši uporabljeni del in največja velikost datoteke.
 const MAX_FILE_SEC = 30;
 const MAX_FILE_MB = 30;
@@ -1500,6 +1503,7 @@ function loadSound({ raw, sr, start = 0, end = raw.length / sr, fade = 0, sample
 
 function closeEditor() {
   if (!edit) return;
+  closePicker();
   cancelMicRecording();
   endAudition();
   stopPreview();
@@ -1535,24 +1539,37 @@ function prepareSample(buf, name) {
   return { raw, sr, sample: name };
 }
 
-// Kaj je trenutno na sličici: prevzeti sampel ali datoteka, izbrana z lupo (do reseta ali osvežitve).
-const sampleCache = {};
-const sampleRaw = {};
-function getSample(name) {
-  sampleCache[name] ??= Tone.ToneAudioBuffer.load(SAMPLES[name].url).then((buf) => {
+// Različica sampla (1–6). Naloži se ob prvi uporabi in ostane v spominu.
+const variantCache = {};
+const variantOf = new WeakMap();           // zvok → njegova številka
+function getVariant(name, n) {
+  const url = variantUrl(name, n);
+  variantCache[url] ??= Tone.ToneAudioBuffer.load(url).then((buf) => {
     const { notes, drum } = SAMPLES[name];
     const snd = { ...prepareSample(buf, name), notes, drum };
-    sampleRaw[name] = snd.raw;
+    variantOf.set(snd.raw, n);
     return snd;
-  }).catch((err) => { delete sampleCache[name]; throw err; });
-  return sampleCache[name];
+  }).catch((err) => { delete variantCache[url]; throw err; });
+  return variantCache[url];
 }
+
+// Kaj je trenutno na sličici: izbrana različica ali lastna datoteka (do reseta ali osvežitve).
+const sampleCache = {};                  // obljuba z zvokom; .variant = številka, .custom = lastna datoteka
+const sampleRaw = {};
+function setSample(name, n) {
+  const p = getVariant(name, n).then((snd) => {
+    if (sampleCache[name] === p) sampleRaw[name] = snd.raw;
+    return snd;
+  }).catch((err) => { if (sampleCache[name] === p) delete sampleCache[name]; throw err; });
+  p.variant = n;
+  sampleCache[name] = p;
+  return p;
+}
+const getSample = (name) => sampleCache[name] ?? setSample(name, 1);
 
 function resetSamples() {
   Object.keys(SAMPLES).forEach((name) => {
-    if (!sampleCache[name]?.custom) return;
-    delete sampleCache[name];
-    getSample(name).catch(() => {});
+    if (sampleCache[name]?.variant !== 1) setSample(name, 1).catch(() => {});
   });
 }
 Object.keys(SAMPLES).forEach((name) => getSample(name).catch(() => {}));   // pripravi vnaprej
@@ -1570,30 +1587,106 @@ async function pickSample(name) {
     console.warn(err);
   }
 }
-sampleEls.forEach((el) => el.addEventListener("click", () => pickSample(el.dataset.sample)));
+
+// ----- Okence s šestimi različicami (Figma "primer izbire zvoka", 128:427) -----
+// Številka zvok samo zaigra in označi. OK ga da na sličico in v okno zvoka, Browse odpre datoteke z naprave,
+// tap ob okencu ga zapre brez spremembe. Smešni zvoki nimajo različic in se naložijo takoj.
+const pickBack = $("pickBack");
+const pickNums = [...document.querySelectorAll(".pick-num")];
+let picker = null;                       // { name, n, src }; n = označena številka ali null (lastna datoteka)
+
+function openPicker(name) {
+  if (!edit || micBusy) return;
+  cancelMicRecording();
+  closePicker();
+  edit.wanted = null;                    // sampel, ki se še nalaga, naj okna ne prehiti
+  getSample(name).catch(() => {});
+  const used = edit.sample === name && edit.raw ? variantOf.get(edit.raw) : null;   // kar lik že igra
+  picker = { name, n: used ?? sampleCache[name].variant ?? null, src: null };
+  for (let n = 1; n <= VARIANTS; n++) getVariant(name, n).catch(() => {});   // da številke zaigrajo takoj
+  $("pick").setAttribute("aria-label", `Choose a ${name} sound`);
+  drawPicker();
+  pickBack.hidden = false;
+}
+
+function drawPicker() {
+  pickNums.forEach((el) => {
+    const on = +el.dataset.n === picker.n;
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", on);
+  });
+}
+
+function closePicker() {
+  if (!picker) return;
+  picker.src?.stop(Tone.immediate());
+  picker = null;
+  pickBack.hidden = true;
+}
+
+pickNums.forEach((el) => el.addEventListener("click", async () => {
+  const mine = picker, n = +el.dataset.n;
+  if (!mine) return;
+  mine.n = n;
+  drawPicker();
+  try {
+    const { raw, sr } = await getVariant(mine.name, n);
+    if (picker !== mine || mine.n !== n) return;    // medtem je pritisnjena druga številka
+    stopPreview();
+    mine.src?.stop(Tone.immediate());
+    mine.src = playBuffer(raw, sr);
+  } catch (err) {
+    toast("Could not load the sample");
+    console.warn(err);
+  }
+}));
+
+$("pickOk").addEventListener("click", () => {
+  if (!picker) return;
+  const { name, n } = picker;
+  closePicker();
+  if (n && sampleCache[name]?.variant !== n) setSample(name, n).catch(() => {});   // napako pokaže pickSample
+  pickSample(name);
+});
+$("pickBrowse").addEventListener("click", () => { if (picker) browseFor(picker.name); });
+document.addEventListener("click", (e) => {   // tudi rob zaslona ob aplikaciji
+  if ([pickBack, document.body, document.documentElement].includes(e.target)) closePicker();
+});
+
+sampleEls.forEach((el) => el.addEventListener("click", () => {
+  const name = el.dataset.sample;
+  if (el.classList.contains("quirky")) pickSample(name);
+  else openPicker(name);
+}));
+
+// Različice shrani za delo brez povezave: ena za drugo, šele ko aplikacija že teče.
+setTimeout(async () => {
+  if (!navigator.serviceWorker?.controller) return;
+  try {
+    for (const { dataset: { sample } } of sampleEls.filter((el) => !el.classList.contains("quirky"))) {
+      for (let n = 2; n <= VARIANTS; n++) {
+        const url = variantUrl(sample, n);
+        if (!(await caches.match(url))) await fetch(url);
+      }
+    }
+  } catch { /* brez povezave: naložijo se kasneje */ }
+}, 8000);
 
 // Lupa = izberi mp3 ali wav z naprave. Datoteka zamenja sampel na sličici in se takoj naloži v okno.
 // Ostane na napravi, nikamor se ne pošlje. Melodija z lastno datoteko igra posnetek brez tonov po korakih.
 const fileInput = $("sampleFile");
 let fileFor = null;
-document.querySelectorAll(".find").forEach((el) => {
-  el.addEventListener("click", () => {
-    if (!edit || micBusy) return;
-    cancelMicRecording();
-    fileFor = el.dataset.find;
-    fileInput.value = "";                // ista datoteka se lahko izbere še enkrat
-    fileInput.click();
-  });
-});
-
-// iPad: ena lupa, datoteka gre naravnost v izbran lik ali ploščo (sampli ostanejo).
-$("findAny").addEventListener("click", () => {
+function browseFor(name) {
   if (!edit || micBusy) return;
   cancelMicRecording();
-  fileFor = null;
-  fileInput.value = "";
+  fileFor = name;
+  fileInput.value = "";                  // ista datoteka se lahko izbere še enkrat
   fileInput.click();
-});
+}
+document.querySelectorAll(".find").forEach((el) => el.addEventListener("click", () => browseFor(el.dataset.find)));
+
+// iPad: ena lupa, datoteka gre naravnost v izbran lik ali ploščo (sampli ostanejo).
+$("findAny").addEventListener("click", () => browseFor(null));
 
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files[0], name = fileFor;
@@ -1612,6 +1705,7 @@ fileInput.addEventListener("change", async () => {
   }
   if (gen !== resetGen) return;
   if (!snd) { toast("The file is silent"); return; }
+  closePicker();                         // lastna datoteka je izbrana, okence ni več potrebno
   if (!name) {
     toast(file.name);
     if (mine && edit === mine && !micRec && !micBusy) loadSound({ ...snd, sample: null });
@@ -1644,7 +1738,7 @@ function editedSound() {
 
 function drawCut() {
   const { raw, dur, start, end, fade, sample } = edit;
-  sampleEls.forEach((el) => el.classList.toggle("on", el.dataset.sample === sample && sampleRaw[sample] === raw));
+  sampleEls.forEach((el) => el.classList.toggle("on", el.dataset.sample === sample && (sampleRaw[sample] === raw || variantOf.has(raw))));
   const wx = (sec) => (sec / dur) * CUT.waveW;                       // v roza polju
   const tip = (sec) => CUT.tipMin + (sec / dur) * (CUT.tipMax - CUT.tipMin);
   $("dimL").style.width = `${wx(start)}px`;
@@ -2452,7 +2546,7 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
 // Samo za preizkušanje (naslov s ?test): window.__rhythm.loadTestTone(0)
 if (new URLSearchParams(location.search).has("test")) {
   window.__rhythm = {
-    tracks, decks, select, cueDeck, toggleMix, mixTap: () => mixTap, loadDeck, clipper, trigger, noteOn, noteOff, prepareRecording, queueSound, undoSound, reverb, cutSound, openEditor, loadSound, moveCut, getSample, stepSeconds, setBpm, transport, getEdit: () => edit,
+    tracks, decks, select, cueDeck, toggleMix, mixTap: () => mixTap, loadDeck, clipper, trigger, noteOn, noteOff, prepareRecording, queueSound, undoSound, reverb, cutSound, openEditor, loadSound, moveCut, getSample, getPicker: () => picker, stepSeconds, setBpm, transport, getEdit: () => edit,
     async loadTestTone(r, freq = 220 * (r + 1)) {
       const sr = Tone.getContext().sampleRate;
       const data = new Float32Array(Math.round(sr * 0.4));
