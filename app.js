@@ -49,6 +49,25 @@ const RANDOM = {
   on: [2, 7],                            // koliko krogcev ostane prižganih, da vrstica ne utihne in ne igra vseh 8
 };
 
+// Gumb surprise: trije liki dobijo bobne, udarec in ton (v naključnem vrstnem redu), vsak svoj ritem v osminkah.
+// Vrstica ritma: utež za vsakega od osmih korakov (1 = vedno med prvimi) in koliko krogcev se prižge (od – do).
+const SURPRISE = {
+  bpm: [80, 120],
+  div: 8,
+  quirky: 0.2,                           // kako pogosto se vmes oglasi smešen zvok
+  roles: [["kick"], ["snare", "hihat"], ["bass", "synth", "melody"]],
+  rhythm: {
+    kick:   { w: [1, .05, .1, .2, .9, .05, .25, .1], on: [2, 4] },
+    snare:  { w: [0, .05, 1, .1, .05, .1, 1, .2],    on: [2, 3] },
+    hihat:  { w: [.9, .6, .9, .6, .9, .6, .9, .6],   on: [5, 8] },
+    bass:   { w: [1, .2, .3, .5, .4, .2, .5, .2],    on: [3, 5] },
+    synth:  { w: [.6, .2, .3, .5, .3, .2, .5, .2],   on: [2, 4] },
+    melody: { w: [.8, .4, .6, .5, .6, .4, .6, .4],   on: [4, 6] },
+    quirky: { w: [.6, 0, .2, 0, .6, 0, .3, 0],       on: [1, 2] },
+    own:    { w: [.9, .1, .4, .2, .7, .1, .4, .2],   on: [2, 4] },   // otrokov posnetek ali datoteka
+  },
+};
+
 // Šest osnovnih in šest smešnih zvokov v oknu (vrstni red kot v Figmi). Datoteko zamenjaš v mapi samples/.
 // drum: pri spremembi višine se spremeni tudi dolžina (udarec ostane oster).
 // notes: vsak od osmih korakov ima svoj ton (poltoni od osnovnega).
@@ -1659,6 +1678,68 @@ sampleEls.forEach((el) => el.addEventListener("click", () => {
   else openPicker(name);
 }));
 
+// ----- Presenečenje (Figma "surprise") -----
+// En dotik: novi zvoki, ritem in tempo za vse tri like, predvajanje pa se takoj začne na prvi dobi.
+// Posnetki z mikrofona in lastne datoteke ostanejo, zamenja se jim samo ritem. Učinki, gumbi in plošči ostanejo.
+const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
+const shuffle = (list) => list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+const isOwnSound = (cut) => !!cut && !variantOf.has(cut.raw);
+
+function surpriseSteps({ w, on }) {
+  const order = w.map((x, i) => [x && Math.random() ** (1 / x - 1), i]).filter(([x]) => x).sort((a, b) => b[0] - a[0]);
+  const lit = new Set(order.slice(0, randInt(on)).map(([, i]) => i));
+  return w.map((_, i) => lit.has(i));
+}
+
+let surpriseGen = 0;                       // ob hitrih dotikih velja zadnji
+async function surprise() {
+  if (micBusy) return;
+  if (micRec) { stopMicRecording(); return; }   // najprej konča snemanje in pokaže posnetek
+  const gen = ++surpriseGen, reset = resetGen;
+  closePicker();
+  // nepotrjen lasten posnetek v oknu naj se ne izgubi
+  if (edit?.raw && edit.changed && !decks[edit.r] && isOwnSound(edit)) commitEdit();
+
+  const own = (t) => isOwnSound((t.pending ?? t).cut);
+  const names = shuffle(SURPRISE.roles).map(pickOne);
+  if (Math.random() < SURPRISE.quirky) {   // smešen zvok nikoli ne zamenja kicka
+    names[pickOne([0, 1, 2].filter((i) => names[i] !== "kick"))] = pickOne(sampleEls.filter((el) => el.classList.contains("quirky"))).dataset.sample;
+  }
+  let sounds;
+  try {
+    sounds = await Promise.all(tracks.map((t, r) => own(t) ? null
+      : getVariant(names[r], names[r] in SURPRISE.rhythm ? randInt([1, VARIANTS]) : 1)));
+  } catch (err) {
+    toast("Could not load the sounds");
+    console.warn(err);
+    return;
+  }
+  // medtem nov dotik, reset ali snemanje
+  if (gen !== surpriseGen || reset !== resetGen || micBusy || micRec) return;
+
+  if (edit && !decks[edit.r]) { endAudition(); stopPreview(); edit.changed = false; }
+  tracks.forEach((t, r) => {
+    const snd = own(t) ? null : sounds[r];   // zvok je lahko postal otrokov med nalaganjem
+    const role = !snd ? "own" : names[r] in SURPRISE.rhythm ? names[r] : "quirky";
+    t.steps = surpriseSteps(SURPRISE.rhythm[role]);
+    t.div = SURPRISE.div;
+    showSteps(t);
+    if (!snd) return;
+    const { raw, sr, sample, notes, drum } = snd;
+    queueSound(r, {
+      ...cutSound(raw, sr, 0, raw.length / sr, 0, 0),
+      notes, drum, cut: { raw, sr, start: 0, end: raw.length / sr, fade: 0, sample, notes, drum },
+    });
+  });
+  setBpm(randInt(SURPRISE.bpm));
+  bpmSlider.setValue(bpm, false);
+  showDiv();
+  startPlayback();
+  tracks.forEach((t) => { t.live = null; });   // novi zvoki nastopijo skupaj, brez prehoda s starimi
+  if (edit && !decks[edit.r]) openEditor(edit.r);   // okno pokaže nov zvok in ostane odprto
+}
+$("surprise").addEventListener("click", surprise);
+
 // Različice shrani za delo brez povezave: ena za drugo, šele ko aplikacija že teče.
 setTimeout(async () => {
   if (!navigator.serviceWorker?.controller) return;
@@ -1892,7 +1973,7 @@ $("cutOk").addEventListener("click", () => {
 editorEl.addEventListener("click", (e) => {
   if (e.target !== editorEl) return;
   const box = editorEl.getBoundingClientRect();
-  if ((e.clientY - box.top) / box.height > 625 / DESIGN.h) closeEditor();
+  if ((e.clientY - box.top) / box.height > 668 / DESIGN.h) closeEditor();
 });
 
 // ================= DJ okno: dve plošči za praskanje =================

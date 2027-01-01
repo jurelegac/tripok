@@ -452,7 +452,7 @@ html:has(.editing, .dj), body:has(.editing, .dj), #app:is(.editing, .dj) { backg
 #cutLine {
   position: absolute;
   left: 40px;
-  top: 667px;
+  top: 684px;
   width: 245px;
   height: 1px;
   background: var(--grey);
@@ -472,7 +472,7 @@ html:has(.editing, .dj), body:has(.editing, .dj), #app:is(.editing, .dj) { backg
 }
 .cut-handle.drag span { background: #000; }
 /* trikotnika na drsniku: 35 × 35, kot v Figmi (vidni del), gumb je večji za prst */
-#cutStart, #cutEnd { top: 641px; width: 43px; height: 51px; }
+#cutStart, #cutEnd { top: 658px; width: 43px; height: 51px; }
 #cutStart span, #cutEnd span { top: 8px; width: 35px; height: 35px; }
 #cutStart span { right: 0; clip-path: polygon(25% 6.7%, 100% 50%, 25% 93.3%); }
 #cutEnd span { left: 0; clip-path: polygon(75% 6.7%, 0 50%, 75% 93.3%); }
@@ -483,7 +483,7 @@ html:has(.editing, .dj), body:has(.editing, .dj), #app:is(.editing, .dj) { backg
 #cutOk {
   position: absolute;
   left: 144px;
-  top: 699px;
+  top: 716px;
   width: 33px;
   height: 33px;
   padding: 0;
@@ -547,6 +547,10 @@ html:has(.ipad #pickBack:not([hidden])), html:has(.ipad #pickBack:not([hidden]))
 .sample.quirky { width: 40px; height: 40px; }
 .sample.quirky::before { content: ""; position: absolute; inset: -8px; }   /* večja površina za prst */
 .sample.quirky svg { position: relative; }
+/* presenečenje: velik moder gumb med smešnimi zvoki, na iPadu desno od efektov */
+#surprise { position: absolute; left: 129px; top: 592px; width: 60px; height: 60px; padding: 0; border: 0; border-radius: 50%; background: #01f; }
+#surprise:active { transform: scale(.92); }
+#surpriseLabel { position: absolute; left: 140px; top: 654px; margin: 0; font: 10px/12px "Inter", system-ui, sans-serif; color: var(--bg); pointer-events: none; }
 #quirkyLine { position: absolute; left: 19px; top: 504px; width: 283px; height: 1px; background: var(--grey); }
 #quirkyTitle { position: absolute; left: 20px; top: 513px; margin: 0; font: 12px/15px "Inter", system-ui, sans-serif; color: var(--bg); pointer-events: none; }
 
@@ -594,8 +598,8 @@ html:has(.ipad #pickBack:not([hidden])), html:has(.ipad #pickBack:not([hidden]))
 .ipad .row .random { top: -25px !important; }
 
 /* tempo in hitrost */
-.ipad #bpmLabel { left: 791px; top: 64px; }
-.ipad #bpm { left: 854px; top: 60px; }
+.ipad #bpmLabel { left: 843px; top: 64px; }
+.ipad #bpm { left: 906px; top: 60px; }
 .ipad .div-btn { top: 106px; width: 36.6px; height: 36.6px; line-height: 36.6px; }
 .ipad .div-btn[data-div="1"] { left: 854px !important; }
 .ipad .div-btn[data-div="2"] { left: 914.47px !important; }
@@ -672,6 +676,8 @@ html:has(.ipad #pickBack:not([hidden])), html:has(.ipad #pickBack:not([hidden]))
 .ipad .sample[data-sample="fart"]    { left: 434px !important; top: 663px !important; }
 .ipad .sample[data-sample="thunder"] { left: 374px !important; top: 717px !important; }
 .ipad .sample[data-sample="phone"]   { left: 434px !important; top: 717px !important; }
+.ipad #surprise { left: 776px; top: 53px; width: 50px; height: 50px; }
+.ipad #surpriseLabel { left: 782px; top: 104px; color: var(--white); }
 .ipad .sample.on { box-shadow: 0 0 0 2.5px var(--red); }   /* izbran zvok: rdeča obroba */
 #findAny { left: 739px; top: 173px; width: 31.82px; height: 31.82px; }
 #findAny::before { content: ""; position: absolute; inset: -10px; }
