@@ -118,7 +118,7 @@ button:focus { outline: none; }
 #bpmInput:focus { text-decoration: underline; }
 #bpm { position: absolute; left: 85px; top: 220px; }
 
-/* ---------- Hitrost 1/1 … 1/8 ---------- */
+/* ---------- Hitrost 1/1 … 1/16 ---------- */
 .div-btn {
   top: 243px;
   width: 23px;
@@ -130,9 +130,28 @@ button:focus { outline: none; }
   text-align: center;
   letter-spacing: -.2px;
 }
-.div-btn::before { content: ""; position: absolute; inset: -6px -7px -2px -7px; }
+.div-btn::before { content: ""; position: absolute; inset: -6px -6.5px -2px -6.5px; }
+.div-btn[data-div="16"] { font-size: 10px; }
 .div-btn.on { background: #000; }
 .div-btn:active { transform: scale(.92); }
+
+/* ---------- Koraki 1–8 / 9–16 ---------- */
+#page {
+  position: absolute;
+  left: 21px;
+  top: 251px;
+  height: 15px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--white);
+  font: 700 12px/15px "Inter", system-ui, sans-serif;
+  white-space: nowrap;
+}
+#page::before { content: ""; position: absolute; inset: -9px -24px -1px -21px; }   /* večja površina za prst */
+#page::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--grey); }
+#page.on::after { background: #ff0004; }
+#page:active { transform: scale(.94); }
 
 /* ---------- Glasnost in koraki ---------- */
 #grid { position: absolute; inset: 0; pointer-events: none; }
@@ -591,7 +610,7 @@ html:has(.ipad #pickBack:not([hidden])), html:has(.ipad #pickBack:not([hidden]))
 
 /* ritem: vsaka vrstica je telefonska, povečana 1,436-krat */
 .ipad .row { transform-origin: 0 0; transform: translate(21.9px, 0) scale(1.4359); }
-.ipad .row0 { top: 309.9px !important; }
+.ipad .row0 { top: 306.9px !important; }
 .ipad .row1 { top: 401.9px !important; }
 .ipad .row2 { top: 493.9px !important; }
 .ipad .row .vol { top: -23px !important; }
@@ -602,9 +621,15 @@ html:has(.ipad #pickBack:not([hidden])), html:has(.ipad #pickBack:not([hidden]))
 .ipad #bpm { left: 906px; top: 60px; }
 .ipad .div-btn { top: 106px; width: 36.6px; height: 36.6px; line-height: 36.6px; }
 .ipad .div-btn[data-div="1"] { left: 854px !important; }
-.ipad .div-btn[data-div="2"] { left: 914.47px !important; }
-.ipad .div-btn[data-div="4"] { left: 974.93px !important; }
-.ipad .div-btn[data-div="8"] { left: 1035.4px !important; }
+.ipad .div-btn[data-div="2"] { left: 913px !important; }
+.ipad .div-btn[data-div="4"] { left: 972px !important; }
+.ipad .div-btn[data-div="8"] { left: 1031px !important; }
+.ipad .div-btn[data-div="16"] { left: 1090px !important; font-size: 12px; }
+
+/* koraki 1–8 / 9–16 */
+.ipad #page { left: 46px; top: 241px; height: 19px; gap: 3px; font-size: 16px; line-height: 19px; }
+.ipad #page::before { inset: -12px -40px -4px -30px; }
+.ipad #page::after { width: 11px; height: 11px; }
 
 /* vrtljivi gumbi */
 .ipad #attack  { left: 42px !important;  top: 582px !important; }

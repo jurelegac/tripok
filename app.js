@@ -23,7 +23,7 @@ const LAYOUTS = {
 const IPAD_MIN_SIDE = 600;              // ležeč zaslon, krajša stranica vsaj toliko = iPad postavitev
 const DESIGN = { w: 320, h: 813 };
 const MAX_REC_SEC = 15;                 // najdaljši posnetek
-const STEPS = 8;
+const STEPS = 8;                        // krogci v vrstici = ena stran (1–8 ali 9–16)
 const BPM = { min: 30, max: 240, def: 30 };
 const DEFAULT_DIV = 4;                  // 1/4
 const OCTAVES = 3;                      // C1 … C7, začne pri C4
@@ -46,14 +46,15 @@ const FADE_MAX_SEC = 8;                  // pri počasnem tempu manj korakov, da
 const RANDOM = {
   bars: [2, 4],                          // razmik med spremembami v taktih (naključno od – do)
   changes: [1, 3],                       // koliko krogcev se spremeni naenkrat
-  on: [2, 7],                            // koliko krogcev ostane prižganih, da vrstica ne utihne in ne igra vseh 8
+  on: [2, 7],                            // koliko krogcev ostane prižganih, da vrstica ne utihne in ne igra vseh 8 (za vsako stran posebej)
 };
 
-// Gumb surprise: trije liki dobijo bobne, udarec in ton (v naključnem vrstnem redu), vsak svoj ritem v osminkah.
+// Gumb surprise: trije liki dobijo bobne, udarec in ton (v naključnem vrstnem redu), vsak svoj ritem v osminkah (hi-hat včasih v šestnajstinkah).
 // Vrstica ritma: utež za vsakega od osmih korakov (1 = vedno med prvimi) in koliko krogcev se prižge (od – do).
 const SURPRISE = {
   bpm: [80, 120],
   div: 8,
+  fast: 0.3,                             // kako pogosto igra hi-hat 1/16
   quirky: 0.2,                           // kako pogosto se vmes oglasi smešen zvok
   roles: [["kick"], ["snare", "hihat"], ["bass", "synth", "melody"]],
   rhythm: {
@@ -70,7 +71,7 @@ const SURPRISE = {
 
 // Šest osnovnih in šest smešnih zvokov v oknu (vrstni red kot v Figmi). Datoteko zamenjaš v mapi samples/.
 // drum: pri spremembi višine se spremeni tudi dolžina (udarec ostane oster).
-// notes: vsak od osmih korakov ima svoj ton (poltoni od osnovnega).
+// notes: vsak od osmih korakov ima svoj ton (poltoni od osnovnega); na strani 9–16 se toni ponovijo.
 const SAMPLES = {
   kick:   { url: "samples/kick.wav",  drum: true },
   snare:  { url: "samples/snare.wav", drum: true },
@@ -331,7 +332,7 @@ function defaults() {
   for (const k in KNOBS) knobs[k] = KNOBS[k].def;
   return {
     knobs,
-    steps: Array(STEPS).fill(true),      // v dizajnu so vsi krogci sivi = vklopljeni
+    steps: Array(STEPS).fill(true),      // v dizajnu so vsi krogci sivi = vklopljeni; 16, ko odpreš stran 9–16
     div: DEFAULT_DIV,
     octave: 0,
     volume: FADER_UNITY,
@@ -553,9 +554,13 @@ function playRandom(t, bar, time) {
 }
 
 function randomizeSteps(t) {
-  const order = t.steps.map((_, i) => i).sort(() => Math.random() - 0.5);
+  for (let from = 0; from < t.steps.length; from += STEPS) randomizePage(t, from);
+}
+
+function randomizePage(t, from) {
+  const order = Array.from({ length: STEPS }, (_, i) => from + i).sort(() => Math.random() - 0.5);
   let left = randInt(RANDOM.changes);
-  let count = t.steps.filter(Boolean).length;
+  let count = order.filter((i) => t.steps[i]).length;
   for (const i of order) {
     if (!left) break;
     const after = count + (t.steps[i] ? -1 : 1);
@@ -568,7 +573,7 @@ function randomizeSteps(t) {
 
 function playTick(t, now, time) {
   const n = ticksPerStep(t);
-  const s = Math.floor(now / n) % STEPS;
+  const s = Math.floor(now / n) % t.steps.length;
   const onStep = now % n === 0;
   if (onStep) {
     t.step = s;
@@ -582,7 +587,7 @@ function playTick(t, now, time) {
 
   const left = (n - (now % n)) / n;      // koliko koraka je še ostalo
   const hit = (snd, gain) => snd && trigger({ ...t, ...snd }, time, {
-    note: MIDI_ROOT + (snd.notes ? snd.notes[s] : 0),
+    note: MIDI_ROOT + (snd.notes ? snd.notes[s % snd.notes.length] : 0),
     duration: stepSeconds(t) * left * 0.98,
     gain,
   });
@@ -727,6 +732,8 @@ const mixTimers = [mixTimer, $("djTimer"), $("grainTimer")];
 const toastEl = $("toast");
 const knobEls = Object.fromEntries(Object.keys(KNOBS).map((k) => [k, $(k)]));
 const fxEls = [...document.querySelectorAll(".fx")];
+const pageBtn = $("page");
+let page = 0;                            // 0 = koraki 1–8, 1 = koraki 9–16
 const divEls = [...document.querySelectorAll(".div-btn")];
 
 let toastTimer;
@@ -831,9 +838,9 @@ tracks.forEach((t, r) => {
     b.className = "step";
     b.style.left = GRID.left + s * GRID.colGap + "px";
     b.style.top = "0px";
-    b.setAttribute("aria-label", `Sound ${r + 1}, step ${s + 1}`);
     b.addEventListener("click", () => {
-      t.steps[s] = !t.steps[s];
+      const i = page * STEPS + s;
+      t.steps[i] = !t.steps[i];
       showSteps(t);
     });
     row.appendChild(b);
@@ -848,23 +855,47 @@ tracks.forEach((t, r) => {
 });
 
 function showSteps(t) {
-  t.els.steps.forEach((el, s) => el.classList.toggle("off", !t.steps[s]));
+  t.els.steps.forEach((el, s) => el.classList.toggle("off", !t.steps[page * STEPS + s]));
 }
+
+// Gumb 1-8 / 9-16 (Figma): pokaže drugo polovico korakov vseh treh vrstic. Ritem je dolg 8 korakov, dokler
+// strani 9–16 prvič ne odpreš; takrat se 1–8 prekopira vanjo, zato zveni enako, in odtlej igra vseh 16.
+function showPage(p) {
+  page = p;
+  if (p) tracks.forEach((t) => { if (t.steps.length === STEPS) t.steps = [...t.steps, ...t.steps]; });
+  pageBtn.firstChild.textContent = p ? "9-16" : "1-8";
+  pageBtn.classList.toggle("on", !!p);
+  pageBtn.setAttribute("aria-label", p ? "Steps 9 to 16, show 1 to 8" : "Steps 1 to 8, show 9 to 16");
+  tracks.forEach((t) => {
+    t.els.steps.forEach((el, s) => el.setAttribute("aria-label", `Sound ${t.r + 1}, step ${p * STEPS + s + 1}`));
+    showSteps(t);
+    movePlayhead(t, t.els.at);
+  });
+}
+pageBtn.addEventListener("click", () => showPage(page ? 0 : 1));
+showPage(0);
 
 function showRandom(t) {
   t.els.random.classList.toggle("on", t.nextRandom !== null);
   t.els.random.setAttribute("aria-pressed", t.nextRandom !== null);
 }
 
+// Pikica je vidna samo na strani, ki ta hip igra.
+function onPage(step) { return Math.floor(step / STEPS) === page; }
+
 function movePlayhead(t, step) {
-  t.els.playhead.style.left = GRID.left + step * GRID.colGap + 7 + "px";
+  t.els.at = step;
+  t.els.playhead.hidden = !onPage(step);
+  t.els.playhead.style.left = GRID.left + (step % STEPS) * GRID.colGap + 7 + "px";
   t.els.playhead.style.top = "7px";
 }
 
 function showStep(t, step, played) {
   movePlayhead(t, step);
   showSteps(t);                          // če je telefon preskočil sličico z naključno spremembo
-  if (played) { flash(t.els.steps[step], "hit"); faceHit(t); }
+  if (!played) return;
+  if (onPage(step)) flash(t.els.steps[step % STEPS], "hit");
+  faceHit(t);
 }
 
 // Obrazi na likih (Figma "karakter 01"): ob udarcu oči skočijo, nos/črtica se premakne, usta (krog) se odprejo,
@@ -1249,7 +1280,7 @@ bpmInput.addEventListener("blur", () => {
   bpmSlider.setValue(bpm, false);
 });
 
-// ================= Hitrost 1/1 … 1/8 =================
+// ================= Hitrost 1/1 … 1/16 =================
 function showDiv() {
   const div = selected in decks ? deckDiv(selected) : tracks[lastTrack].div;
   divEls.forEach((b) => b.classList.toggle("on", +b.dataset.div === div));
@@ -1721,8 +1752,10 @@ async function surprise() {
   tracks.forEach((t, r) => {
     const snd = own(t) ? null : sounds[r];   // zvok je lahko postal otrokov med nalaganjem
     const role = !snd ? "own" : names[r] in SURPRISE.rhythm ? names[r] : "quirky";
-    t.steps = surpriseSteps(SURPRISE.rhythm[role]);
-    t.div = SURPRISE.div;
+    const long = t.steps.length > STEPS, line = surpriseSteps(SURPRISE.rhythm[role]);
+    // 16 korakov: druga polovica se začne enako kot prva in se drugače konča
+    t.steps = long ? [...line, ...line.slice(0, STEPS / 2), ...surpriseSteps(SURPRISE.rhythm[role]).slice(STEPS / 2)] : line;
+    t.div = role === "hihat" && Math.random() < SURPRISE.fast ? 16 : SURPRISE.div;
     showSteps(t);
     if (!snd) return;
     const { raw, sr, sample, notes, drum } = snd;
@@ -1988,7 +2021,7 @@ const LOOP_TRIM = 0.15;                  // za toliko dobe je zvok lahko daljši
 const NOTE_SEC = 0.225;                  // približna dolžina tona melodije, zaokrožena na takt
 const DECK_KNOBS = ["filter", "feedback"];
 const DJ_HINT = "Tap A or B to load a sound";
-// div = ročno izbrana hitrost (1/1 … 1/8); null = dolžina zanke se prilagodi dolžini zvoka
+// div = ročno izbrana hitrost (1/1 … 1/16); null = dolžina zanke se prilagodi dolžini zvoka
 // origin = šestnajstinka, kjer se zanka začne; from = od katere šestnajstinke velja usklajevanje
 const makeDeck = (id) => ({
   id, el: $("deck" + id), node: null, ch: null, snd: null, cut: null,
@@ -2026,7 +2059,7 @@ function refreshDecks() {
 }
 
 // Zanka = 1 ali 2 dobi, daljši zvok pa dobi cele takte (4, 8, 12 … dob). Višina zvoka se s tempom ne spremeni.
-// Ročno izbrana hitrost je kot pri likih: zvok se oglasi na vsak korak (1/1 = takt … 1/8 = pol dobe), daljši se
+// Ročno izbrana hitrost je kot pri likih: zvok se oglasi na vsak korak (1/1 = takt … 1/16 = četrt dobe), daljši se
 // prekine; pri melodiji ima vsak ton svoj korak.
 function tempoDecks() {
   const beat = 60 / bpm;
@@ -2050,7 +2083,7 @@ function deckDiv(id) {
   return !d.snd ? null : d.div ?? (4 / d.beats) * (d.snd.notes?.length ?? 1);
 }
 
-// Rdeči gumbi 1/1 … 1/8. Ponoven dotik izbranega gumba vrne samodejno dolžino (cel zvok).
+// Rdeči gumbi 1/1 … 1/16. Ponoven dotik izbranega gumba vrne samodejno dolžino (cel zvok).
 function setDeckDiv(id, div) {
   const d = decks[id];
   if (!d.snd) { toast(DJ_HINT); return; }
@@ -2542,6 +2575,7 @@ $("reset").addEventListener("click", () => {
     shapeEls[r].classList.remove("recording", "has-sound", "selected");
     movePlayhead(t, 0);
   });
+  showPage(0);
   setBpm(BPM.def);
   startPlayback();                       // po resetu začne znova (prazno)
   select(0);

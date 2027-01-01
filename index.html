@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=33">
+  <link rel="stylesheet" href="style.css?v=34">
 
   <!-- Tone.js: zvočni pogon (vzorčevalnik, ovojnica, filtri, efekti, takt) -->
   <script src="https://unpkg.com/tone@15.1.22/build/Tone.js"></script>
@@ -111,10 +111,14 @@
       src="img/bpm-line.svg" knobsrc="img/slider-knob.svg" tooltip=""></webaudio-slider>
 
     <!-- Hitrost izbranega zvoka: rdeč = ni izbran, črn = izbran -->
-    <button class="div-btn" data-div="1" style="left:166px" aria-label="Speed 1/1">1/1</button>
-    <button class="div-btn" data-div="2" style="left:204px" aria-label="Speed 1/2">1/2</button>
-    <button class="div-btn" data-div="4" style="left:242px" aria-label="Speed 1/4">1/4</button>
-    <button class="div-btn" data-div="8" style="left:280px" aria-label="Speed 1/8">1/8</button>
+    <button class="div-btn" data-div="1" style="left:136px" aria-label="Speed 1/1">1/1</button>
+    <button class="div-btn" data-div="2" style="left:172px" aria-label="Speed 1/2">1/2</button>
+    <button class="div-btn" data-div="4" style="left:208px" aria-label="Speed 1/4">1/4</button>
+    <button class="div-btn" data-div="8" style="left:244px" aria-label="Speed 1/8">1/8</button>
+    <button class="div-btn" data-div="16" style="left:280px" aria-label="Speed 1/16">1/16</button>
+
+    <!-- Kateri koraki so v vrsticah: 1–8 (siva pika) ali 9–16 (rdeča pika) -->
+    <button id="page">1-8</button>
 
     <!-- Glasnost in 8 korakov za vsak zvok (ustvari app.js) -->
     <div id="grid"></div>
@@ -295,6 +299,6 @@
     </div>
   </main>
 
-  <script type="module" src="app.js?v=37"></script>
+  <script type="module" src="app.js?v=38"></script>
 </body>
 </html>
